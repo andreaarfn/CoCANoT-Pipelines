@@ -28,9 +28,14 @@ class ShellTests(unittest.TestCase):
             resolve_shell_range(result)
 
     def test_gap_conflict_and_low_shell(self):
-        for values in ([0,1000,1050,1100,1180,1200], [0,60,70]):
+        # A near-baseline group conflicts only when its gap is <= the tolerance.
+        for values in ([0,1000,1050,1100,1180,1200], [0,50,60,70]):
             result = describe_shells(values)
             self.assertEqual(result["kind"], "uncertain")
+        separated = describe_shells([0,60,70])
+        self.assertEqual(separated["recommended_range"], 50)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            resolve_shell_range(separated, "manual", 60, True)
         result = describe_shells([0,100,100,1500])
         with self.assertRaisesRegex(ValueError, "baseline"):
             resolve_shell_range(result,"manual",150,True)
