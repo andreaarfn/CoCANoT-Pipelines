@@ -52,3 +52,5 @@ correction is enabled. Licensing and incremental installer size remain to be
 measured before distribution.
 
 FSL reference: https://fsl.fmrib.ox.ac.uk/fsl/docs/diffusion/eddy/users_guide/index.html
+
+Desktop native correction now uses monitored available-RAM admission, with the original DWI estimate logged as advisory. The correction is still a whole-acquisition FSL CPU operation and may stop if host memory falls below the safety threshold. No algorithm, gradients, phase encoding, or correction parameters are changed by the monitoring policy.

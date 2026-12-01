@@ -129,6 +129,15 @@ def verified_existing_output(source: Path, output: Path) -> bool:
         return False
     try:
         validate_output(source, output)
+        meta = json.loads(matching_json_path(output).read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("Defaced") is not True:
+            return False
+        expected_source = meta.get("SourceSHA256")
+        if not expected_source or expected_source != sha256_file(source):
+            return False
+        expected_output = meta.get("DefacedSHA256")
+        if expected_output and expected_output != sha256_file(output):
+            return False
         return True
     except (OSError, ValueError, RuntimeError):
         return False
@@ -530,13 +539,11 @@ def main() -> None:
                     continue
                 prior_hash = str(prior_metadata.get("SourceSHA256") or "")
                 source_name = prior_metadata.get("SourceFile")
-                if not prior_hash and isinstance(source_name, str):
+                if isinstance(source_name, str):
                     source_candidate = (input_dir / source_name).resolve()
-                    if source_candidate.is_relative_to(input_dir) and source_candidate.is_file():
-                        if verified_existing_output(source_candidate, prior_output):
-                            prior_hash = sha256_file(source_candidate)
-                if prior_hash and len(prior_hash) == 64:
-                    completed_hashes[prior_hash] = prior_output
+                    if (source_candidate.is_relative_to(input_dir) and source_candidate.is_file()
+                            and verified_existing_output(source_candidate, prior_output)):
+                        completed_hashes[sha256_file(source_candidate)] = prior_output
             except (OSError, ValueError, RuntimeError, json.JSONDecodeError):
                 continue
 
@@ -608,10 +615,14 @@ def main() -> None:
                             "status": "failed", "elapsed": None})
             continue
 
-        if args.overwrite:
-            output_nifti.unlink(missing_ok=True)
-            output_json.unlink(missing_ok=True)
-            log_path.unlink(missing_ok=True)
+        # Write each acquisition into a private sibling workspace before
+        # publishing, including on overwrite. An automatic memory stop must
+        # not leave a partially written NIfTI inside the active output tree.
+        work_root = output_dir.parent / ".deface_work"
+        work_root.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="deface-", dir=work_root)
+        staged_nifti = Path(temporary.name) / output_nifti.name
+        staged_json = Path(temporary.name) / output_json.name
 
         log_header = (
             "=" * 80 + "\nPyDeface defacing log\n" + "=" * 80 + "\n"
@@ -630,7 +641,7 @@ def main() -> None:
             if len(nifti_shape) == 4:
                 exit_code, elapsed = run_4d_pydeface(
                     input_nifti=nifti_path,
-                    output_nifti=output_nifti,
+                    output_nifti=staged_nifti,
                     log_path=log_path,
                     log_header=log_header,
                 )
@@ -639,7 +650,7 @@ def main() -> None:
                     "pydeface",
                     str(nifti_path),
                     "--outfile",
-                    str(output_nifti),
+                    str(staged_nifti),
                 ]
                 exit_code, elapsed = run_and_log(
                     command=command,
@@ -658,14 +669,23 @@ def main() -> None:
             if exit_code != 0:
                 raise RuntimeError(f"PyDeface exited with code {exit_code}.")
 
-            validate_output(nifti_path, output_nifti)
+            validate_output(nifti_path, staged_nifti)
             json_message = copy_and_update_json(
                 input_json=input_json,
-                output_json=output_json,
+                output_json=staged_json,
                 source_nifti=nifti_path,
                 input_dir=input_dir,
                 source_hash=source_hash or sha256_file(nifti_path),
             )
+            if not staged_json.is_file():
+                raise RuntimeError("Defaced metadata sidecar was not produced: " + json_message)
+            # Record the output digest to prevent a torn pair on interruption
+            # from being mistaken for a verified earlier result.
+            metadata = json.loads(staged_json.read_text(encoding="utf-8"))
+            metadata["DefacedSHA256"] = sha256_file(staged_nifti)
+            staged_json.write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            staged_json.replace(output_json)
+            staged_nifti.replace(output_nifti)
             if not args.overwrite:
                 completed_hashes[source_hash] = output_nifti
             append_json_log(log_path, json_message)
@@ -679,7 +699,6 @@ def main() -> None:
                 }
             )
         except Exception as exc:
-            output_nifti.unlink(missing_ok=True)
             print(f"ERROR: Defacing failed for {relative_path}")
             print(exc)
             print(f"See log: {log_path}")
@@ -691,6 +710,8 @@ def main() -> None:
                     "elapsed": None,
                 }
             )
+        finally:
+            temporary.cleanup()
 
     failed_count = sum(result["status"] == "failed" for result in results)
     if failed_count:

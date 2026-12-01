@@ -39,6 +39,8 @@ from VideoPipeline.processing import inspect_video, save_project, load_project, 
 from ImagingPipeline.resource_manager import (
     SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection,
     processing_environment, require_disk, thread_budget,
+    MONITORED_MEMORY_ENV, MEMORY_SAMPLE_SECONDS, MemoryWatch,
+    available_memory, memory_description, require_startup_memory,
 )
 from MetadataPipeline.ingestion.sql_sources import list_source_tables, read_source_table
 
@@ -16741,8 +16743,20 @@ class CoCANoTAPI:
             )
 
         process_options = {}
+        monitor_memory = False
         if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "dwi", "deface"}:
             process_options["env"] = processing_environment()
+            # Windows PyDeface crosses into a WSL guest. Host RAM and native
+            # process termination do not establish the guest memory/cancellation
+            # boundary, so do not relax its existing admission policy.
+            monitor_memory = not (sys.platform == "win32" and self.imaging_active_operation == "deface")
+            process_options["env"].pop(MONITORED_MEMORY_ENV, None)
+            if monitor_memory:
+                initial = require_startup_memory()
+                process_options["env"][MONITORED_MEMORY_ENV] = "1"
+                self._imaging_log(f"Live RAM monitoring: {memory_description(initial)}; target 10% available, critical 5%.")
+            else:
+                self._imaging_log("Windows/WSL defacing: conservative RAM admission retained; guest memory is not monitored.")
             if sys.platform != "win32":
                 process_options["start_new_session"] = True
             else:
@@ -16781,6 +16795,56 @@ class CoCANoTAPI:
             daemon=True,
         )
         thread.start()
+        if monitor_memory:
+            threading.Thread(target=self._watch_imaging_memory,
+                             args=(process, self.imaging_active_operation),
+                             daemon=True).start()
+
+    def _watch_imaging_memory(self, process, operation):
+        """Supervise only this exact native worker; never kill another task."""
+        watch = MemoryWatch()
+        import time
+        while self.imaging_process is process and self._process_running(process):
+            try:
+                memory = available_memory()
+                state = watch.observe(memory)
+                if state == "warning":
+                    self._imaging_log(f"RAM warning: {memory_description(memory)}; below the 10% target.")
+                elif state == "recovered":
+                    self._imaging_log(f"RAM recovered: {memory_description(memory)}.")
+                if state in {"critical", "sustained_low"}:
+                    reason = f"{memory_description(memory)}; " + (
+                        "critical memory threshold reached" if state == "critical"
+                        else "available RAM remained below the 10% target")
+                else:
+                    time.sleep(MEMORY_SAMPLE_SECONDS)
+                    continue
+            except Exception as exc:
+                reason = f"live memory readings unavailable: {exc}"
+            # Serialize with user Stop, stage completion, and new launches.
+            with self._imaging_command_lock:
+                if self.imaging_process is not process or not self._process_running(process):
+                    return
+                self._imaging_log(f"RAM safeguard: stopping {operation}: {reason}.")
+                try:
+                    self._stop_process("imaging")
+                except Exception as exc:
+                    self._imaging_log(f"RAM safeguard could not confirm process termination: {exc}. Do not restart yet.")
+                    # Keep the active process reference; retry if still running.
+                else:
+                    if operation == "dwi":
+                        self._dwi_status = "failed"
+                        self._dwi_run = None
+                        self._cleanup_stopped_imaging_stage(operation)
+                    # Series/scrub/deface publish verified work items separately.
+                    # Do not roll back completed acquisitions on automatic stop.
+                    self._finish_imaging_stage(operation, 1)
+                    self._imaging_log("Stopped by RAM safeguard. Previously completed outputs are retained; retry without overwrite.")
+                    self._imaging_log(f"Lowest observed available RAM: {100 * watch.minimum_fraction:.1f}%.")
+                    return
+            time.sleep(MEMORY_SAMPLE_SECONDS)
+        if self.imaging_process is process:
+            self._imaging_log(f"RAM monitoring ended; lowest observed available RAM: {100 * watch.minimum_fraction:.1f}%.")
 
     def _read_process_output(
         self,

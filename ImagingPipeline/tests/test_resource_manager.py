@@ -99,6 +99,41 @@ class ImagingResourceTests(unittest.TestCase):
                 resources.check_nifti_job(path, tmp, "scrub")
                 memory.assert_called_once_with(320 * resources.MIB)
 
+    def test_monitored_memory_admission_uses_live_headroom_not_estimate(self):
+        import os
+        from types import SimpleNamespace
+        with patch.dict(os.environ, {resources.MONITORED_MEMORY_ENV: "1"}), patch.object(
+            resources, "available_memory", return_value=SimpleNamespace(total=16*resources.GIB, available=4*resources.GIB)):
+            resources.require_memory(12*resources.GIB)
+
+    def test_startup_threshold_and_retry(self):
+        from types import SimpleNamespace
+        total = 16*resources.GIB
+        low = SimpleNamespace(total=total, available=resources.GIB)
+        high = SimpleNamespace(total=total, available=3*resources.GIB)
+        with patch.object(resources, "available_memory", side_effect=[low, high]), patch.object(resources.time, "sleep") as wait:
+            self.assertIs(resources.require_startup_memory(), high)
+            wait.assert_called_once_with(1)
+        with patch.object(resources, "available_memory", return_value=low), patch.object(resources.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "Low available RAM"):
+                resources.require_startup_memory()
+
+    def test_monitor_sustained_low_recovery_and_critical(self):
+        from types import SimpleNamespace
+        total = 16*resources.GIB
+        def sample(percent):
+            return SimpleNamespace(total=total, available=int(total*percent/100))
+        watch = resources.MemoryWatch()
+        self.assertEqual(watch.observe(sample(25)), "ok")
+        self.assertEqual(watch.observe(sample(9)), "warning")
+        self.assertEqual(watch.observe(sample(8)), "low")
+        self.assertEqual(watch.observe(sample(12)), "recovered")
+        self.assertEqual(watch.observe(sample(9)), "warning")
+        self.assertEqual(watch.observe(sample(8)), "low")
+        self.assertEqual(watch.observe(sample(7)), "sustained_low")
+        self.assertEqual(watch.observe(sample(4)), "critical")
+        self.assertAlmostEqual(watch.minimum_fraction, .04, places=7)
+
     def test_environment_does_not_mutate_parent(self):
         import os
         with patch.dict(os.environ, {"OMP_NUM_THREADS": "99"}):

@@ -12,6 +12,71 @@ SESSION_LIMIT_BYTES = 20_000_000_000
 SESSION_WARNING_BYTES = 10_000_000_000
 MIB = 1024 ** 2
 GIB = 1024 ** 3
+MONITORED_MEMORY_ENV = "COCANOT_MONITORED_MEMORY"
+MEMORY_TARGET_PERCENT = 10
+MEMORY_CRITICAL_PERCENT = 5
+MEMORY_SAMPLE_SECONDS = 1
+MEMORY_LOW_SAMPLES = 3
+MEMORY_START_HEADROOM = 256 * MIB
+
+
+def available_memory():
+    """OS estimate of available physical memory, not unused pages or swap."""
+    import psutil
+    memory = psutil.virtual_memory()
+    if memory.total <= 0 or not 0 <= memory.available <= memory.total:
+        raise RuntimeError("Invalid system memory reading.")
+    return memory
+
+
+def target_memory(total):
+    return max(512 * MIB, math.ceil(total * MEMORY_TARGET_PERCENT / 100))
+
+
+def critical_memory(total):
+    return max(256 * MIB, math.ceil(total * MEMORY_CRITICAL_PERCENT / 100))
+
+
+def memory_description(memory):
+    return f"{100 * memory.available / memory.total:.1f}% available ({format_gb(memory.available)} of {format_gb(memory.total)} total)"
+
+
+def require_startup_memory():
+    """Admit monitored jobs based on live headroom, not total job estimates."""
+    for attempt in range(3):
+        memory = available_memory()
+        if memory.available >= target_memory(memory.total) + MEMORY_START_HEADROOM:
+            return memory
+        if attempt < 2:
+            time.sleep(1)
+    raise RuntimeError(
+        f"Low available RAM: {memory_description(memory)}. "
+        "Starting a monitored imaging job requires the 10% reserve "
+        "(at least 512 MiB) plus 256 MiB startup headroom. "
+        "Close other applications and retry without overwrite.")
+
+
+class MemoryWatch:
+    """Deterministic threshold/hysteresis state for the desktop supervisor."""
+    def __init__(self):
+        self.low_samples = 0
+        self.minimum_fraction = 1.0
+
+    def observe(self, memory):
+        fraction = memory.available / memory.total
+        self.minimum_fraction = min(self.minimum_fraction, fraction)
+        if memory.available < critical_memory(memory.total):
+            return "critical"
+        if memory.available < target_memory(memory.total):
+            self.low_samples += 1
+            if self.low_samples >= MEMORY_LOW_SAMPLES:
+                return "sustained_low"
+            return "warning" if self.low_samples == 1 else "low"
+        if self.low_samples:
+            self.low_samples = 0
+            return "recovered"
+        return "ok"
+
 THREAD_VARIABLES = (
     "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
     "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS",
@@ -136,6 +201,12 @@ def memory_reserve(total):
 
 
 def require_memory(estimated_bytes):
+    if os.environ.get(MONITORED_MEMORY_ENV) == "1":
+        memory = require_startup_memory()
+        print(f"RAM preflight: {memory_description(memory)}; estimated workload "
+              f"{format_gb(estimated_bytes)} (advisory; live monitoring active).", flush=True)
+        return
+    # Standalone scripts and unmonitored WSL jobs retain conservative admission.
     try:
         import psutil
     except ImportError as exc:
