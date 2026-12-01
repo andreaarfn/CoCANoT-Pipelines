@@ -29,7 +29,7 @@ Initial balanced thread budget: min(4, max(1, floor(effective logical CPUs / 2))
 
 Memory and disk admission control:
 - Estimate decoded NIfTI bytes using shape, datatype and scaling, with stage-specific overhead and temporary space. DICOM estimates must consider series dimensions and transfer syntax rather than only raw bytes.
-- Leave headroom for the OS and dashboard (initial RAM reserve max(2 GB, 25% of total physical memory)); use available rather than total RAM when deciding to admit a job. Reassess as resources change. Calibrate overhead on fixtures; a single job that cannot fit should give a useful error rather than wait forever or start anyway.
+- Leave headroom for the OS and dashboard (host RAM reserve 10% of total physical memory, bounded between 512 MiB and 1 GiB; updated after excessive DICOM admission failures in testing); use available rather than total RAM when deciding to admit a job. Reassess as resources change. Calibrate overhead on fixtures; a single job that cannot fit should give a useful error rather than wait forever or start anyway.
 - For 4D defacing, investigate bounded volume/slab iteration and disk-backed intermediate storage instead of simultaneously materializing the complete 4D input and output. Preserve masking semantics, dtype/scaling, affine, headers, and existing validation; test numerical equivalence before replacing the implementation.
 - Check resources before dispatching each complete work item. Pause dispatch (not arbitrary suspension of an active child) under sustained high CPU or low memory; recover with hysteresis and show why waiting. Avoid indefinite pauses; allow cancellation. CPU sampling and thread limits are not hard CPU quotas.
 - Stage 3A: background staging and convert complete DICOM series/folders serially. Stage 3B: one prepared image at a time. Stage 3C: one image at a time (including internal 4D volume work). Do not add more concurrent jobs until profiling demonstrates benefit and memory admission is reliable.
@@ -50,3 +50,5 @@ UI: simple automatic resource management by default; show current stage, complet
 - Changes should stay scoped to imaging; do not alter ephys, video or existing metadata/BIDS behavior except where an imaging-specific status interface needs integration.
 
 Implementation order: lightweight dashboard and lifecycle locking; selection inventory/cap; subprocess thread budgeting and admission control; 4D memory improvements and stage work scoping; cross-platform regression and performance validation. No clinical data should be used in CI.
+
+Host memory admission policy update: the bounded reserve uses psutil available RAM and up to two one-second retries before rejecting a job; error details report raw available, reserved and total RAM. DICOM and decoded NIfTI job estimates are deliberately unchanged pending real workload profiling. This is not an OS memory-pressure sensor or a hard runtime memory limit. Separate WSL guest safeguards are unchanged.

@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 
 SESSION_LIMIT_BYTES = 20_000_000_000
@@ -124,20 +125,40 @@ def require_disk(path, estimated_bytes):
             "Free disk space or choose another derivatives folder.")
 
 
+def memory_reserve(total):
+    """Leave bounded OS headroom without withholding a quarter of all RAM.
+
+    Host memory admission uses psutil's available-memory estimate, which
+    includes reclaimable memory where supported. Keep a 512 MiB floor
+    and a 1 GiB ceiling, with a 10% reserve between those bounds.
+    """
+    return max(512 * MIB, min(GIB, int(total) // 10))
+
+
 def require_memory(estimated_bytes):
     try:
         import psutil
     except ImportError as exc:
         raise RuntimeError("Imaging resource checks require psutil in the CoCANoT runtime.") from exc
-    memory = psutil.virtual_memory()
-    reserve = max(GIB, int(memory.total * 0.25))
-    usable = max(0, memory.available - reserve)
-    if estimated_bytes > usable:
-        raise RuntimeError(
-            f"Insufficient available RAM for this imaging job: estimated "
-            f"{format_gb(estimated_bytes)} required, {format_gb(usable)} usable "
-            "after system reserve. Close other applications or use a computer "
-            "with more memory; retry without overwriting verified outputs.")
+    # A short bounded retry handles transient resource pressure between serial
+    # jobs. Never admit a job solely because the retry budget expired.
+    for attempt in range(3):
+        memory = psutil.virtual_memory()
+        reserve = memory_reserve(memory.total)
+        usable = max(0, memory.available - reserve)
+        if estimated_bytes <= usable:
+            return
+        if estimated_bytes > memory.total - reserve or attempt == 2:
+            break
+        time.sleep(1)
+    raise RuntimeError(
+        f"Insufficient available RAM for this imaging job: estimated "
+        f"{format_gb(estimated_bytes)} required, {format_gb(usable)} usable "
+        f"after system reserve ({format_gb(memory.available)} available, "
+        f"{format_gb(reserve)} reserved, {format_gb(memory.total)} total). "
+        "Close other applications or use a computer with more memory; "
+        "retry without overwriting verified outputs.")
+
 
 
 def decoded_nifti_bytes(path):

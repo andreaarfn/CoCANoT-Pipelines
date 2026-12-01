@@ -42,11 +42,48 @@ class ImagingResourceTests(unittest.TestCase):
 
     def test_memory_reserve(self):
         import psutil
-        memory = type("Memory", (), {"total": 8 * resources.GIB, "available": 3 * resources.GIB})()
-        with patch.object(psutil, "virtual_memory", return_value=memory):
-            resources.require_memory(resources.GIB)
-            with self.assertRaisesRegex(RuntimeError, "Insufficient available RAM"):
-                resources.require_memory(resources.GIB + 1)
+        total = 8 * resources.GIB
+        available = 3 * resources.GIB
+        memory = type("Memory", (), {"total": total, "available": available})()
+        usable = available - resources.memory_reserve(total)
+        with patch.object(psutil, "virtual_memory", return_value=memory), patch.object(resources.time, "sleep"):
+            resources.require_memory(usable)
+            with self.assertRaisesRegex(RuntimeError, "Insufficient available RAM.*reserved.*total"):
+                resources.require_memory(usable + 1)
+
+    def test_adaptive_reserve_bounds(self):
+        self.assertEqual(resources.memory_reserve(4 * resources.GIB), 512 * resources.MIB)
+        self.assertEqual(resources.memory_reserve(8 * resources.GIB), (8 * resources.GIB) // 10)
+        self.assertEqual(resources.memory_reserve(16 * resources.GIB), resources.GIB)
+        self.assertEqual(resources.memory_reserve(64 * resources.GIB), resources.GIB)
+
+    def test_memory_recheck_allows_recovered_resources(self):
+        import psutil
+        from types import SimpleNamespace
+        total = 16 * resources.GIB
+        snapshots = [SimpleNamespace(total=total, available=2 * resources.GIB),
+                     SimpleNamespace(total=total, available=4 * resources.GIB)]
+        with patch.object(psutil, "virtual_memory", side_effect=snapshots) as probe, patch.object(resources.time, "sleep") as wait:
+            resources.require_memory(2 * resources.GIB)
+            self.assertEqual(probe.call_count, 2)
+            wait.assert_called_once_with(1)
+
+    def test_memory_recheck_is_bounded_and_blocks_impossible_jobs(self):
+        import psutil
+        from types import SimpleNamespace
+        total = 8 * resources.GIB
+        memory = SimpleNamespace(total=total, available=resources.GIB)
+        with patch.object(psutil, "virtual_memory", return_value=memory) as probe, patch.object(resources.time, "sleep") as wait:
+            with self.assertRaises(RuntimeError):
+                resources.require_memory(2 * resources.GIB)
+            self.assertEqual(probe.call_count, 3)
+            self.assertEqual(wait.call_count, 2)
+            probe.reset_mock()
+            wait.reset_mock()
+            with self.assertRaises(RuntimeError):
+                resources.require_memory(total)
+            probe.assert_called_once()
+            wait.assert_not_called()
 
     def test_nifti_estimate_uses_decoded_dimensions(self):
         import nibabel as nib
