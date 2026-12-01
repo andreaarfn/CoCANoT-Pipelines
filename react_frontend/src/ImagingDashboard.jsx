@@ -526,6 +526,17 @@ export default function ImagingDashboard({
   const roleFor = row => dwiRoles[row.value] || row.role;
   const dwiSelected = dwiRows.find(row => row.value === dwiPrimary);
   const dwiPlan = dwiPlans[dwiPrimary] || {};
+  const shellSummary = dwiSelected?.shell_summary;
+  const shellMode = dwiPlan.shellMode || "auto";
+  const shellManual = dwiPlan.shellRange ?? String(shellSummary?.recommended_range ?? 50);
+  const shellRange = shellMode === "manual" ? Number(shellManual) : shellSummary?.recommended_range;
+  const shellValid = Boolean(shellSummary && Number.isInteger(shellRange) && shellRange >= 1 &&
+    shellRange <= shellSummary.max_manual_range && shellSummary.min_weighted !== null &&
+    shellSummary.min_weighted - shellSummary.max_baseline > shellRange);
+  const shellNeedsConfirm = shellMode === "manual" || shellRange !== shellSummary?.default_range;
+  const shellCanRun = shellValid && (!shellNeedsConfirm || dwiPlan.confirmShells === true);
+  const shellLabels = {single_shell:"Likely single-shell", multi_shell:"Likely multi-shell",
+    uncertain:"Shell pattern needs review", baseline_only:"Baseline only"};
   const dwiReferences = (dwiSelected?.references || []).filter(ref => {
     const row = dwiRows.find(item => item.value === ref.value);
     return row && roleFor(row) !== "ignore" && (
@@ -539,7 +550,7 @@ export default function ImagingDashboard({
     dwiVerifiedReferences.length === 1 ? dwiVerifiedReferences[0].value : "";
   const dwiReference = dwiReferences.find(ref => ref.value === dwiReverse);
   const dwiCanRun = Boolean(dwiCandidates?.available && dwiSelected?.primary_ready &&
-    roleFor(dwiSelected) === "primary" && dwiMode !== "skip" && dwiConfirmPair &&
+    roleFor(dwiSelected) === "primary" && dwiMode !== "skip" && dwiConfirmPair && shellCanRun &&
     (dwiMode === "eddy_only" || (dwiMode === "topup_eddy" && dwiCandidates.topup_ready &&
       dwiReference && (!dwiReference.requires_b0_confirmation || dwiConfirmReverseB0))));
   const dwiCounts = {
@@ -629,6 +640,9 @@ export default function ImagingDashboard({
         dwi_selection_context: dwiCandidates?.selection_context,
         dwi_confirm_pair: dwiConfirmPair,
         dwi_confirm_reverse_b0: dwiConfirmReverseB0,
+        dwi_shell_mode: shellMode,
+        dwi_shell_range: shellMode === "manual" ? shellRange : null,
+        dwi_confirm_shells: dwiPlan.confirmShells === true,
         dwi_deface_corrected: dwiDefaceCorrected,
       }));
 
@@ -1164,7 +1178,7 @@ export default function ImagingDashboard({
                   <tbody>
                     {dwiVisibleRows.slice(dwiShownPage*25, (dwiShownPage+1)*25).map(row => (
                       <tr key={row.value} className={row.value === dwiPrimary ? styles.dwiSelectedRow : ""}>
-                        <td className={styles.dwiFilename}>{row.value}<div className={styles.mutedSmall}>{row.volumes ?? "?"} volumes · {row.b0_count ?? "?"} baseline · {row.weighted_count ?? "?"} weighted</div></td>
+                        <td className={styles.dwiFilename}><strong title={row.value}>{row.value.split(/[\\/]/).pop()}</strong><div className={styles.mutedSmall}>{row.volumes ?? "?"} volumes · {row.b0_count ?? "?"} baseline · {row.weighted_count ?? "?"} weighted</div>{row.shell_summary && <div className={styles.mutedSmall}>{shellLabels[row.shell_summary.kind]}</div>}</td>
                         <td><strong>{dwiClassLabels[row.classification]}</strong>
                           <div className={styles.mutedSmall}>{row.evidence.join(" · ")}</div>
                           {row.phase_encoding && <div className={styles.mutedSmall}>PE {row.phase_encoding} · {row.readout_time} s readout</div>}
@@ -1194,7 +1208,7 @@ export default function ImagingDashboard({
                 <label className={styles.field}><span>Primary diffusion acquisition</span>
                   <select value={dwiPrimary} disabled={busy} onChange={e=>{setDwiPrimary(e.target.value);resetDwiConfirmation();}}>
                     <option value="">Select a primary DWI…</option>
-                    {dwiRows.filter(r=>roleFor(r)==="primary").map(r=><option key={r.value} value={r.value}>{r.value}{r.primary_ready?"":" — needs review"}</option>)}
+                    {dwiRows.filter(r=>roleFor(r)==="primary").map(r=><option key={r.value} value={r.value}>{r.value.split(/[\\/]/).pop()}{r.primary_ready?"":" — needs review"}</option>)}
                   </select>
                 </label>
                 {dwiSelected && <>
@@ -1221,6 +1235,47 @@ export default function ImagingDashboard({
                       I confirm this single-volume reference is genuinely b=0.
                     </label>}
                   </>}
+                  {dwiMode!=="skip" && shellSummary && <section className={styles.shellCard} aria-label="Diffusion shell settings">
+                    <div className={styles.shellHeading}>
+                      <div><h4>Diffusion shells</h4><p className={styles.muted}>{shellLabels[shellSummary.kind]} · estimated from original b-values</p></div>
+                      <span className={styles.shellTag}>{shellSummary.baseline_count} baseline · {shellSummary.weighted_count} weighted</span>
+                    </div>
+                    <div className={styles.shellGroups}>
+                      {shellSummary.shells.slice(0,8).map((group,i)=><div key={i}>
+                        <span>Weighted group {i+1}</span>
+                        <strong>b ≈ {Number(group.center.toFixed(1))}</strong>
+                        <small>{group.min === group.max ? group.min : group.min+"–"+group.max} s/mm² · {group.count} volumes</small>
+                      </div>)}
+                      {shellSummary.shell_count>8 && <p className={styles.muted}>+{shellSummary.shell_count-8} additional groups</p>}
+                    </div>
+                    <details className={styles.shellDetails}>
+                      <summary>View original b-value distribution ({shellSummary.distinct_count} distinct)</summary>
+                      <div className={styles.shellDistribution}>
+                        {shellSummary.distribution.map(item=><div key={item.b} className={styles.shellBarRow}>
+                          <span>{item.b}</span><div className={styles.shellTrack}><div style={{width: (100*item.count/Math.max(1,...shellSummary.distribution.map(x=>x.count)))+"%"}}/></div><span>{item.count} vol.</span>
+                        </div>)}
+                        {shellSummary.distinct_count>shellSummary.distribution.length && <p>Showing first 100 distinct values. Inspect the original .bval file for the complete distribution.</p>}
+                      </div>
+                    </details>
+                    <div className={styles.shellSetting}>
+                      <label className={styles.field}><span>Shell tolerance (s/mm²)</span>
+                        <select value={shellMode} disabled={busy} onChange={e=>updateDwiPlan({shellMode:e.target.value,confirmShells:false})}>
+                          <option value="auto">{shellSummary.recommended_range==null ? "Recommended — review required" : "Recommended — "+shellSummary.recommended_range+" s/mm²"}</option>
+                          <option value="manual">Manual adjustment</option>
+                        </select>
+                      </label>
+                      {shellMode==="manual" && <label className={styles.field}><span>Custom tolerance (1–{shellSummary.max_manual_range})</span>
+                        <input type="number" min={1} max={shellSummary.max_manual_range} step={1} value={shellManual} disabled={busy} onChange={e=>updateDwiPlan({shellRange:e.target.value,confirmShells:false})}/>
+                      </label>}
+                    </div>
+                    <p className={styles.muted}>{shellSummary.reason}</p>
+                    <p className={styles.muted}>EDDY normally uses 50 s/mm². A wider range can group nearby b-values but may merge distinct shells. The measured b-values are not changed, and EDDY's shell validation stays enabled.</p>
+                    {!shellValid && <p role="alert">{shellMode==="auto" ? "No safe automatic range. Check the protocol, choose Manual adjustment, or skip." : "Enter a valid whole-number tolerance that does not overlap the baseline and weighted values."}</p>}
+                    {shellValid && shellNeedsConfirm && <label className={styles.checkbox}>
+                      <input type="checkbox" checked={dwiPlan.confirmShells===true} disabled={busy} onChange={e=>updateDwiPlan({confirmShells:e.target.checked})}/>
+                      I checked the intended acquisition shells and approve this {shellRange} s/mm² tolerance.
+                    </label>}
+                  </section>}
                   {dwiMode!=="skip" && <label className={styles.checkbox}>
                     <input type="checkbox" checked={dwiConfirmPair} disabled={busy} onChange={e=>setDwiConfirmPair(e.target.checked)}/>
                     I confirm the inputs belong to the appropriate patient/session and the acquisition parameters are correct.

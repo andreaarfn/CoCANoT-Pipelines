@@ -17,6 +17,8 @@ from ImagingPipeline.scripts.dwi_correction import (
 
 DIFFUSION_HINT = re.compile(r"(?:^|[^a-z0-9])(?:dwi|dti|diffusion|diff|dwmri|diffusionweighted|dwm|dki|b0|bzero)(?:[^a-z0-9]|$)", re.I)
 DERIVED_HINT = re.compile(r"(?:^|[^a-z0-9])(?:adc|tracew|trace|fa|fractional.anisotropy|tensor)(?:[^a-z0-9]|$)", re.I)
+from ImagingPipeline.scripts.dwi_shells import describe_shells
+
 MAX_SIDECAR_BYTES = 4 * 1024 * 1024
 
 
@@ -32,7 +34,7 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative):
     has_bval, has_bvec = bval.is_file(), bvec.is_file()
     row = {"value": str(relative), "classification": "unknown", "role": "review",
            "has_gradients": has_bval and has_bvec, "volumes": None, "shape": [],
-           "b0_count": None, "weighted_count": None, "phase_encoding": None,
+           "b0_count": None, "weighted_count": None, "shell_summary": None, "phase_encoding": None,
            "readout_time": None, "primary_ready": False, "reference_ready": False,
            "manual_reference_possible": False, "recommendation": "review",
            "issues": [], "evidence": [], "references": []}
@@ -78,6 +80,7 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative):
             values = bvalues(bval, count)
             row["b0_count"] = int(np.count_nonzero(values <= B0_MAX))
             row["weighted_count"] = count - row["b0_count"]
+            row["shell_summary"] = describe_shells(values)
         except (OSError, ValueError, RuntimeError, OverflowError) as exc:
             row["issues"].append("Invalid b-values: " + str(exc))
     if has_bvec and not has_bval:

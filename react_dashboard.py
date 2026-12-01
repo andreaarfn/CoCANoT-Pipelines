@@ -9035,6 +9035,11 @@ class CoCANoTAPI:
             selected = rows[0]
             if not selected["primary_ready"]:
                 raise ValueError("Primary DWI is not eligible: " + "; ".join(selected["issues"]))
+            from ImagingPipeline.scripts.dwi_shells import resolve_shell_range
+            shell_mode = payload.get("dwi_shell_mode", "auto")
+            shell_manual = payload.get("dwi_shell_range")
+            shell_confirmed = payload.get("dwi_confirm_shells") is True
+            shell_range = resolve_shell_range(selected["shell_summary"], shell_mode, shell_manual, shell_confirmed)
             if mode == "topup_eddy":
                 reference = next((ref for ref in selected["references"] if ref["value"] == reverse), None)
                 if reference is None:
@@ -9055,7 +9060,10 @@ class CoCANoTAPI:
             self._begin_imaging_stage("dwi", [run_dir])
             command = [sys.executable, "-u", str(IMAGING_DWI_CORRECTOR),
                        "--prepared-root", str(stages["converted"]), "--scrubbed-root", str(stages["scrubbed"]),
-                       "--primary", primary, "--mode", mode, "--output", str(run_dir)]
+                       "--primary", primary, "--mode", mode, "--output", str(run_dir),
+                       "--shell-mode", shell_mode, "--shell-range", str(shell_range)]
+            if shell_confirmed:
+                command.append("--confirm-shells")
             if mode == "topup_eddy":
                 command.extend(["--reverse", reverse])
                 if payload.get("dwi_confirm_reverse_b0") is True:

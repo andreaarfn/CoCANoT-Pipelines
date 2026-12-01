@@ -20,6 +20,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from ImagingPipeline.resource_manager import MIB, decoded_nifti_bytes, processing_environment, require_disk, require_memory, thread_budget
 
+from ImagingPipeline.scripts.dwi_shells import describe_shells, resolve_shell_range
+
 B0_MAX = 50.0
 PE = {"i": (1, 0, 0), "i-": (-1, 0, 0), "j": (0, 1, 0), "j-": (0, -1, 0), "k": (0, 0, 1), "k-": (0, 0, -1)}
 
@@ -158,6 +160,11 @@ def correct(a):
     b0 = np.flatnonzero(bvals <= B0_MAX)
     if not b0.size or not np.any(bvals > B0_MAX):
         raise ValueError("DWI requires baseline and weighted volumes.")
+    shell_summary = describe_shells(bvals)
+    shell_mode = getattr(a, "shell_mode", "auto")
+    shell_range = resolve_shell_range(shell_summary, shell_mode, getattr(a, "shell_range", None),
+                                      getattr(a, "confirm_shells", False))
+    print(f"EDDY shell tolerance: {shell_range} s/mm² ({shell_mode}); original b-values retained, EDDY shell validation enabled.", flush=True)
     metadata = metadata_for(cleaned)
     rows = [acquisition_row(metadata)]
     reverse, reverse_index, reverse_bytes = None, None, 0
@@ -218,7 +225,8 @@ def correct(a):
             if not np.isfinite(mask).all() or not np.any(mask > 0) or np.all(mask > 0):
                 raise ValueError("Invalid BET brain mask.")
             run(tools["eddy_cpu"], [f"--imain={input_name}", "--mask=brain_mask.nii.gz", "--acqp=acqparams.txt",
-                "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected", f"--nthr={threads}"], work, env)
+                "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected",
+                f"--b_range={shell_range}", f"--nthr={threads}"], work, env)
             result = nib.load(str(work / "eddy_corrected.nii.gz"))
             if result.shape != image.shape:
                 raise ValueError("EDDY changed image dimensions/volume count.")
@@ -234,7 +242,8 @@ def correct(a):
             shutil.copy2(companion(source, ".bval"), companion(out, ".bval"))
             shutil.copy2(rotated, companion(out, ".bvec"))
             metadata.update({"CoCANoTDiffusionCorrection": a.mode, "Defaced": False,
-                             "ReviewStatus": "Pending", "GradientDirections": "EDDY rotated b-vectors"})
+                             "ReviewStatus": "Pending", "GradientDirections": "EDDY rotated b-vectors",
+                             "CoCANoTEDDYShellRange": shell_range})
             companion(out, ".json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             qc = a.output / "qc"
             qc.mkdir()
@@ -246,7 +255,10 @@ def correct(a):
                 shutil.copy2(work / name, qc / name)
             manifest = {"version": 1, "mode": a.mode, "primary": a.primary, "reverse": a.reverse or None,
                         "volume_count": count, "primary_b0_index": int(b0[0]), "reverse_b0_index": reverse_index,
-                        "phase_encoding": rows, "threads": threads, "status": "corrected_pending_defacing_and_review",
+                        "phase_encoding": rows, "threads": threads,
+                        "shell_range": shell_range, "shell_mode": shell_mode,
+                        "shell_protocol_confirmed": getattr(a, "confirm_shells", False),
+                        "shell_summary": shell_summary, "status": "corrected_pending_defacing_and_review",
                         "output": "corrected/dwi_corrected.nii.gz"}
             (a.output / "correction_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     except BaseException:
@@ -263,6 +275,9 @@ def main():
     p.add_argument("--reverse", default="")
     p.add_argument("--mode", choices=["topup_eddy", "eddy_only"], required=True)
     p.add_argument("--confirm-reverse-b0", action="store_true")
+    p.add_argument("--shell-mode", choices=["auto", "manual"], default="auto")
+    p.add_argument("--shell-range", type=int)
+    p.add_argument("--confirm-shells", action="store_true")
     p.add_argument("--output", type=Path, required=True)
     try:
         correct(p.parse_args())

@@ -49,6 +49,8 @@ class DetectionTests(unittest.TestCase):
         self.add("reference", shape=(4,4,4), pe="j-", vals="0")
         result=self.scan()
         self.assertEqual(result["dwi"]["classification"],"diffusion")
+        self.assertEqual(result["dwi"]["shell_summary"]["recommended_range"],50)
+        self.assertEqual(result["dwi"]["shell_summary"]["kind"],"single_shell")
         self.assertEqual(result["dwi"]["recommendation"],"topup_eddy")
         self.assertEqual(result["dwi"]["references"],[{"value":"reference.nii.gz","requires_b0_confirmation":False}])
         self.assertEqual(result["reference"]["classification"],"baseline")

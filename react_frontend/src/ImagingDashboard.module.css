@@ -3589,3 +3589,21 @@
 .dwiSelectedRow { outline:1px solid rgba(66,133,244,.65); outline-offset:-1px; }
 .dwiConfiguration { display:grid; gap:12px; border:1px solid rgba(128,128,128,.25); border-radius:10px; padding:16px; margin:16px 0; }
 .dwiConfiguration h4 { margin:0; }
+
+/* Step 3C: shell evidence and progressively disclosed controls. */
+.shellCard { display:grid; gap:12px; padding:16px; border:1px solid #d5e2eb; border-radius:10px; background:#f8fbfd; color:#344d63; }
+.shellHeading { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.shellHeading p,.shellCard p { margin:0; line-height:1.5; }
+.shellTag { font-size:11px; color:#526c80; background:#eaf0f5; border-radius:7px; padding:6px 9px; }
+.shellGroups { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; }
+.shellGroups > div { display:grid; gap:4px; background:white; border:1px solid #dbe6ee; border-radius:8px; padding:10px; }
+.shellGroups span,.shellGroups small { font-size:11px; color:#526c80; }
+.shellGroups strong { font-size:17px; color:#244d70; }
+.shellDetails { border:1px solid #dbe6ee; border-radius:8px; background:white; padding:10px; font-size:12px; }
+.shellDetails summary { cursor:pointer; font-weight:650; }
+.shellDistribution { display:grid; gap:5px; margin-top:10px; max-height:220px; overflow:auto; }
+.shellBarRow { display:grid; grid-template-columns:70px minmax(0,1fr) 65px; gap:8px; align-items:center; font-variant-numeric:tabular-nums; }
+.shellTrack { height:10px; border-radius:4px; background:#edf2f6; overflow:hidden; }
+.shellTrack > div { height:100%; border-radius:4px; background:#5386b4; }
+.shellSetting { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+.shellCard [role="alert"] { color:#93531c; font-weight:600; }

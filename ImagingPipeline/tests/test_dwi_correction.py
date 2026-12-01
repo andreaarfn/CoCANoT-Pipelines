@@ -88,12 +88,15 @@ class DwiTests(unittest.TestCase):
                 dwi.correct(args)
             self.assertEqual([name for name, _ in calls], ["topup", "bet", "eddy_cpu"])
             self.assertIn("--topup=topup", calls[2][1])
+            self.assertIn("--b_range=50", calls[2][1])
+            self.assertNotIn("--data_is_shelled", calls[2][1])
             self.assertEqual(bvec.read_bytes(), original)
             self.assertNotEqual((output / "corrected/dwi_corrected.bvec").read_bytes(), original)
             self.assertEqual((output / "corrected/dwi_corrected.bval").read_bytes(), bval.read_bytes())
             manifest = json.loads((output / "correction_manifest.json").read_text())
             self.assertEqual(manifest["status"], "corrected_pending_defacing_and_review")
             self.assertEqual(manifest["volume_count"], 3)
+            self.assertEqual(manifest["shell_range"], 50)
 
     def test_containment(self):
         with tempfile.TemporaryDirectory() as tmp:
