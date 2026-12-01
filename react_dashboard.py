@@ -5055,6 +5055,9 @@ class CoCANoTAPI:
                 return []
         if not sources:
             return []
+        from ImagingPipeline.scripts.nifti_resume import matching_bundle
+        digest_cache = {}
+        sources = list(dict.fromkeys(path.resolve() for path in sources))
         candidates = self._all_nifti_files(converted_dir)
         matches: list[Path] = []
         used: set[Path] = set()
@@ -5064,7 +5067,7 @@ class CoCANoTAPI:
                     continue
                 # The staged filename may have changed; a verified byte match
                 # is stronger than requiring the original name.
-                if self._files_match_for_imaging_resume(source, staged):
+                if matching_bundle(source, staged, digest_cache):
                     matches.append(staged)
                     used.add(staged)
                     break
@@ -5268,7 +5271,9 @@ class CoCANoTAPI:
     ) -> bool:
         if self.dicom_input_paths:
             from ImagingPipeline.scripts.dicom_series import verified_selection
-            return bool(verified_selection(stages["converted"]))
+            from ImagingPipeline.scripts.nifti_resume import selection_matches
+            return bool(verified_selection(stages["converted"])) and selection_matches(
+                self.nifti_input_paths, stages["converted"])
         expected = self._expected_prepared_nifti_paths(
             stages["converted"]
         )
@@ -8878,6 +8883,9 @@ class CoCANoTAPI:
                         already_prepared = (saved.get("selection_signature") == self._imaging_selection_signature()
                                             and saved.get("stages", {}).get("prepare") == "complete"
                                             and self._verify_prepare_outputs(stages))
+                        if already_prepared:
+                            from ImagingPipeline.scripts.nifti_resume import selection_matches
+                            already_prepared = selection_matches(self.nifti_input_paths, stages["converted"], exact=True)
                     elif self.nifti_input_paths and not self.dicom_input_paths:
                         already_prepared = self._verify_selected_nifti_stages(stages)[0]
                     else:
@@ -8886,10 +8894,17 @@ class CoCANoTAPI:
                     already_prepared = False
                 if already_prepared:
                     self._sync_imaging_stage_state_from_disk(config)
-                    self._imaging_log(
-                        "Selected imaging sources already have verified "
-                        "derivative outputs; skipping NIfTI preparation."
-                    )
+                    if self.dicom_input_paths:
+                        from ImagingPipeline.scripts.dicom_series import verified_selection
+                        from ImagingPipeline.scripts.nifti_resume import selected_pairs
+                        n_series = len({path.parent for path in verified_selection(stages["converted"])})
+                        n_nifti = sum(1 for _ in selected_pairs(self.nifti_input_paths, stages["converted"]))
+                    else:
+                        n_series = 0
+                        n_nifti = len(self._matched_selected_nifti_derivatives(stages["converted"]))
+                    self._imaging_log(f"Uploaded NIfTI: 0 prepared, {n_nifti} skipped, 0 failed.")
+                    self._imaging_log(f"DICOM series: 0 converted, {n_series} skipped, 0 failed.")
+                    self._imaging_log(f"Step 3A summary: 0 processed, {n_series + n_nifti} skipped, 0 failed — all selected inputs already prepared.")
                     return {
                         "ok": True,
                         "state": "complete",
@@ -9322,15 +9337,29 @@ class CoCANoTAPI:
             self._classify_imaging_sources()
         )
 
-        copied = self._prepare_selected_nifti_files(
-            nifti_sources,
-            stages["converted"],
-            overwrite,
-        )
+        # Preserve the isolation boundary while reusing verified acquisitions
+        # from other selections under the same derivatives root.
+        base = config.imaging.derivatives_dir
+        session_root = base / "dicom_series_sessions"
+        previous_roots = [session / "converted_nifti"
+                          for session in sorted(session_root.glob("*"))
+                          if session.is_dir() and not session.is_symlink()
+                          and session / "converted_nifti" != stages["converted"]]
+        if dicom_sources:
+            from ImagingPipeline.scripts.nifti_resume import prepare_uploaded
+            counts = prepare_uploaded(nifti_sources, stages["converted"],
+                                      [base / "converted_nifti", *previous_roots],
+                                      overwrite, self._imaging_log)
+        else:
+            counts = self._prepare_selected_nifti_files(nifti_sources, stages["converted"], overwrite)
+        copied = counts["processed"]
+        self._imaging_log(f"Uploaded NIfTI: {copied} prepared, {counts['skipped']} skipped, {counts['failed']} failed.")
+        if counts["failed"]:
+            raise RuntimeError("Step 3A could not stage all selected NIfTI images. See the preparation log.")
 
         if not dicom_sources:
             self._imaging_log(
-                f"Prepared {copied} NIfTI file(s)."
+                f"Step 3A summary: {copied} processed, {counts['skipped']} skipped, {counts['failed']} failed."
             )
 
             return {
@@ -9351,6 +9380,9 @@ class CoCANoTAPI:
         command = [sys.executable, "-u", str(IMAGING_DICOM_CONVERTER)]
         for source in dicom_dirs:
             command.extend(["--input-dir", str(source)])
+        for prior in previous_roots:
+            command.extend(["--reuse-root", str(prior)])
+        command.extend(["--nifti-counts", str(copied), str(counts["skipped"]), str(counts["failed"])])
         self._imaging_log(f"Series-aware conversion workspace: {stages['converted']}")
 
         command.extend(
@@ -9388,8 +9420,11 @@ class CoCANoTAPI:
         sources: list[str],
         converted_dir: Path,
         overwrite: bool,
-    ) -> int:
-        copied = 0
+    ) -> dict[str, int]:
+        from ImagingPipeline.scripts.nifti_resume import matching_bundle
+        copied = skipped = 0
+        seen = set()
+        digest_cache = {}
         prepared_by_size: dict[int, list[Path]] = {}
         if not overwrite:
             for staged in self._all_nifti_files(converted_dir):
@@ -9430,6 +9465,9 @@ class CoCANoTAPI:
                 continue
 
             for nifti_path in nifti_files:
+                if nifti_path.resolve() in seen:
+                    continue
+                seen.add(nifti_path.resolve())
                 relative_parent = (
                     nifti_path.relative_to(source_dir).parent
                     if keep_relative_parent
@@ -9452,19 +9490,17 @@ class CoCANoTAPI:
 
                 source_size = nifti_path.stat().st_size
                 if not overwrite and any(
-                    self._files_match_for_imaging_resume(nifti_path, staged)
+                    matching_bundle(nifti_path, staged, digest_cache)
                     for staged in prepared_by_size.get(source_size, [])
                 ):
                     self._imaging_log(
-                        f"Skipping previously staged NIfTI source: {nifti_path}"
+                        f"Skipped — already prepared NIfTI: {nifti_path.name}"
                     )
+                    skipped += 1
                     continue
 
                 if destination.exists() and not overwrite:
-                    self._imaging_log(
-                        f"Skipping existing prepared NIfTI: {destination}"
-                    )
-                    continue
+                    raise ValueError(f"Prepared NIfTI or sidecars differ: {destination.name}. Enable overwrite or select a new derivatives folder.")
 
                 require_disk(destination_dir, source_size)
                 shutil.copy2(
@@ -9495,7 +9531,7 @@ class CoCANoTAPI:
                     f"Prepared NIfTI: {nifti_path} -> {destination}"
                 )
 
-        return copied
+        return {"processed": copied, "skipped": skipped, "failed": 0}
 
     @staticmethod
     def _strip_nifti_suffix(path: Path) -> str:

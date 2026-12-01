@@ -268,6 +268,10 @@ def parse_args() -> argparse.Namespace:
         "--skip-dicom-dir", action="append", type=Path, default=[],
         help="Previously prepared DICOM leaf directory to skip (repeatable).",
     )
+    parser.add_argument("--reuse-root", action="append", type=Path, default=[],
+                        help="Previous series-aware converted workspace; exact receipts required.")
+    parser.add_argument("--nifti-counts", nargs=3, type=int, default=[0, 0, 0],
+                        metavar=("PROCESSED", "SKIPPED", "FAILED"))
     parser.add_argument(
         "--overwrite",
         action="store_true",
@@ -302,7 +306,8 @@ def main() -> None:
     if args.skip_dicom_dir:
         print("Ignoring legacy folder skip hints; verified series receipts determine resume.")
     try:
-        status = convert_selection(input_dirs, output_dir, converter, args.filename_pattern, args.overwrite)
+        status = convert_selection(input_dirs, output_dir, converter, args.filename_pattern, args.overwrite,
+                                   args.reuse_root, args.nifti_counts)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", flush=True)
         status = 1

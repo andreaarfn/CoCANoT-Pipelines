@@ -39,7 +39,7 @@ class SeriesTests(unittest.TestCase):
         groups, _ = series.collect_series([self.root, a, b.parent])
         self.assertEqual(sorted(len(g) for g in groups), [1,2])
         group = next(g for g in groups if len(g)==2)
-        self.assertEqual({i.path for i in group}, {a,b})
+        self.assertEqual({i.path for i in group}, {a.resolve(),b.resolve()})
         self.assertEqual(sum(i.decoded for i in group), 256)
 
     def test_different_studies_not_combined(self):
@@ -91,7 +91,11 @@ class SeriesTests(unittest.TestCase):
         with patch.object(series, "require_memory"), patch.object(series, "require_disk"), patch.object(series.subprocess,"run",side_effect=fake) as run:
             self.assertEqual(series.convert_selection(sources,out,"dcm2niix","%p_%s"),0)
             self.assertEqual(series.convert_selection(sources,out,"dcm2niix","%p_%s"),0)
+            other = self.root / "other" / "converted"
+            self.assertEqual(series.convert_selection(sources, other, "dcm2niix", "%p_%s", reuse_roots=[out]), 0)
             run.assert_called_once()
+            self.assertEqual(len(series.verified_selection(other)), 1)
+            self.assertNotEqual(series.verified_selection(other)[0], series.verified_selection(out)[0])
         self.assertEqual(len(series.verified_selection(out)),1)
         series.verified_selection(out)[0].with_name("dwi.bvec").unlink()
         self.assertEqual(series.verified_selection(out),[])

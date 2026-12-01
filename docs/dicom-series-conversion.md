@@ -31,3 +31,5 @@ new pure-Python dependency. No TOPUP/EDDY requirements change. Verify with
 representative DICOM datasets, including enhanced and classic multi-volume
 images, before production use. The source log alone cannot establish the
 expected diffusion volume count or whether all source instances are present.
+
+Resume across selections: Step 3A checks previous series-aware workspace receipts for an exact current DICOM group key (UIDs, membership, paths, sizes and timestamps). It copies verified outputs into the new workspace without rerunning dcm2niix. Uploaded NIfTI bundles may be reused from old upload directories only if the image and presence/content of JSON/bval/bvec sidecars match byte for byte. No previous scrubbed, defaced, accepted or exported state is imported; later stages are still independently validated. Legacy folder-based DICOM outputs remain excluded. The log counts processed, skipped and failed acquisition work items (one DICOM series or one uploaded NIfTI); a series may produce multiple images. Reuse copies data for isolation, so disk space is still required.

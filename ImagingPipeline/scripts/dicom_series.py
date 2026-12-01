@@ -194,12 +194,34 @@ def verified_selection(output_dir):
         return []
 
 
-def convert_series(group, output_dir, converter, pattern, overwrite=False):
+def convert_series(group, output_dir, converter, pattern, overwrite=False, reuse_roots=()):
     key = group_key(group)
     destination = output_dir / ("series-" + key)
     if not overwrite and verified_group(destination, key):
         print(f"Skipped verified series ({len(group)} DICOM instances).", flush=True)
         return key, "skipped"
+    if not overwrite and not destination.exists():
+        for root in reuse_roots:
+            prior = Path(root) / ("series-" + key)
+            if prior.resolve() == destination.resolve() or not verified_group(prior, key):
+                continue
+            # Reuse only an exact UID/membership/source-fingerprint match
+            # with a valid series receipt; never legacy leaf conversions.
+            work_root = output_dir.parent / ".dicom_series_work"
+            work_root.mkdir(parents=True, exist_ok=True)
+            inventory = output_inventory(prior)
+            require_disk(output_dir, sum(info[0] for info in inventory.values()))
+            with tempfile.TemporaryDirectory(prefix="reuse-", dir=work_root) as temp:
+                staged = Path(temp) / "verified"
+                staged.mkdir()
+                for name in inventory:
+                    shutil.copy2(prior / name, staged / name)
+                write_json(staged / GROUP_RECEIPT, {"key": key, "files": output_inventory(staged)})
+                if not verified_group(staged, key) or not verified_group(prior, key):
+                    raise RuntimeError("Previously prepared series changed during reuse.")
+                staged.rename(destination)
+            print(f"Skipped — reused verified DICOM series ({len(group)} instances).", flush=True)
+            return key, "skipped"
     # Keep the complete series intact. Estimate decoded pixel memory plus
     # converter overhead; compressed input sizes alone cannot bound RAM.
     encoded = sum(i.size for i in group)
@@ -249,7 +271,7 @@ def convert_series(group, output_dir, converter, pattern, overwrite=False):
     return key, "processed"
 
 
-def convert_selection(sources, output_dir, converter, pattern, overwrite=False):
+def convert_selection(sources, output_dir, converter, pattern, overwrite=False, reuse_roots=(), nifti_counts=(0, 0, 0)):
     output_dir.mkdir(parents=True, exist_ok=True)
     receipt = output_dir / RECEIPT
     # A prior success must not be restored while a new attempt is incomplete.
@@ -259,7 +281,7 @@ def convert_selection(sources, output_dir, converter, pattern, overwrite=False):
     keys, processed, skipped, failed = [], 0, 0, 0
     for group in groups:
         try:
-            key, status = convert_series(group, output_dir, converter, pattern, overwrite)
+            key, status = convert_series(group, output_dir, converter, pattern, overwrite, reuse_roots)
             keys.append(key)
             processed += status == "processed"
             skipped += status == "skipped"
@@ -267,7 +289,10 @@ def convert_selection(sources, output_dir, converter, pattern, overwrite=False):
             print(f"ERROR: Series with {len(group)} instances: {exc}", flush=True)
             failed += 1
     print(f"Converted series: {processed}\nSkipped verified series: {skipped}\nFailed series: {failed}", flush=True)
-    if failed:
+    n_processed, n_skipped, n_failed = nifti_counts
+    print(f"Step 3A summary: {processed + n_processed} processed, {skipped + n_skipped} skipped, {failed + n_failed} failed "
+          f"({processed + skipped + failed} DICOM series; {sum(nifti_counts)} uploaded NIfTI images).", flush=True)
+    if failed or n_failed:
         return 1
     # No older unreceipted series may remain in the active workspace.
     for directory in output_dir.glob("series-*"):
