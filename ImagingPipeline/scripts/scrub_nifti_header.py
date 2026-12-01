@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
+import tempfile
 import json
 import math
 import re
@@ -279,61 +282,78 @@ def scrub_json_metadata(
     return cleaned
 
 
-def scrub_nifti_header(
-    input_path: Path,
-    output_path: Path,
-) -> None:
-    img = nib.load(str(input_path))
-    header = img.header.copy()
+STREAM_CHUNK_BYTES = 8 * 1024 * 1024
+TEXT_HEADER_FIELDS = ("descrip", "aux_file", "intent_name", "data_type", "db_name", "unused_str")
 
-    for field in (
-        "descrip",
-        "aux_file",
-        "intent_name",
-    ):
+
+def _single_file_image(path):
+    img = nib.load(str(path))
+    if not isinstance(img, (nib.Nifti1Image, nib.Nifti2Image)):
+        raise ValueError("Header scrubbing supports single-file NIfTI-1 and NIfTI-2 only.")
+    if bytes(img.header["magic"]).rstrip(b"\0") not in (b"n+1", b"n+2"):
+        raise ValueError("Not a single-file NIfTI image.")
+    if not hasattr(img.dataobj, "offset"):
+        raise ValueError("Cannot locate the original NIfTI voxel payload.")
+    return img
+
+
+def _payload_size(img):
+    size = math.prod(int(n) for n in img.shape) * img.get_data_dtype().itemsize
+    if size <= 0 or int(img.dataobj.offset) < len(img.header.binaryblock) + 4:
+        raise ValueError("Invalid NIfTI payload dimensions or offset.")
+    return size
+
+
+def _stream_payload(path, img, destination=None):
+    """Read the original stored voxel bytes exactly once, in bounded chunks."""
+    opener = gzip.open if path.name.endswith(".nii.gz") else open
+    digest = hashlib.sha256()
+    remaining = _payload_size(img)
+    with opener(path, "rb") as source:
+        source.seek(int(img.dataobj.offset))
+        while remaining:
+            block = source.read(min(remaining, STREAM_CHUNK_BYTES))
+            if not block:
+                raise ValueError("Truncated NIfTI voxel payload.")
+            remaining -= len(block)
+            digest.update(block)
+            if destination is not None:
+                destination.write(block)
+        # Finish the gzip member to catch a damaged CRC/trailer. Do not copy
+        # arbitrary data after the voxel payload into the scrubbed image.
+        while source.read(STREAM_CHUNK_BYTES):
+            pass
+    return digest.hexdigest()
+
+
+def scrub_nifti_header(input_path: Path, output_path: Path) -> str:
+    """Rewrite only the header; retain the exact stored voxels and scaling.
+
+    Nibabel moves scl_slope/inter into the ArrayProxy when loading. Restore
+    those values explicitly, without materializing or rescaling voxels.
+    All extensions are discarded because they can contain identifying data.
+    """
+    img = _single_file_image(input_path)
+    header = img.header.copy()
+    for field in TEXT_HEADER_FIELDS:
         if field in header:
             header[field] = b""
+    header.extensions.clear()
+    header.set_slope_inter(img.dataobj.slope, img.dataobj.inter)
+    header.set_data_offset(len(header.binaryblock) + 4)
+    _payload_size(img)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("wb") as raw:
+        if output_path.name.endswith(".nii.gz"):
+            # Do not embed the original file name in the gzip container.
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=1, mtime=0) as out:
+                out.write(header.binaryblock)
+                out.write(b"\0" * 4)
+                return _stream_payload(input_path, img, out)
+        raw.write(header.binaryblock)
+        raw.write(b"\0" * 4)
+        return _stream_payload(input_path, img, raw)
 
-    image_data = np.asanyarray(
-        img.dataobj
-    )
-
-    scrubbed_img = nib.Nifti1Image(
-        image_data,
-        affine=img.affine,
-        header=header,
-    )
-
-    try:
-        qform, qform_code = (
-            img.get_qform(coded=True)
-        )
-        sform, sform_code = (
-            img.get_sform(coded=True)
-        )
-
-        scrubbed_img.set_qform(
-            qform,
-            code=int(qform_code),
-        )
-        scrubbed_img.set_sform(
-            sform,
-            code=int(sform_code),
-        )
-    except Exception as exc:
-        print(
-            "WARNING: Could not restore qform or sform for "
-            f"{input_path.name}: {exc}"
-        )
-
-    output_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    nib.save(
-        scrubbed_img,
-        str(output_path),
-    )
 
 
 def copy_and_scrub_json(
@@ -410,39 +430,32 @@ def create_json_without_input_sidecar(
         file.write("\n")
 
 
-def verify_nifti(
-    input_path: Path,
-    output_path: Path,
-) -> None:
+def verify_nifti(input_path: Path, output_path: Path, expected_digest=None) -> None:
+    """Check geometry, scaling, header sanitization and exact voxel contents."""
     try:
-        input_img = nib.load(
-            str(input_path)
-        )
-        output_img = nib.load(
-            str(output_path)
-        )
-
-        if input_img.shape != output_img.shape:
-            raise RuntimeError(
-                "Image shape changed during scrubbing: "
-                f"{input_img.shape} -> "
-                f"{output_img.shape}"
-            )
-
-        if not np.allclose(
-            input_img.affine,
-            output_img.affine,
-            rtol=1e-5,
-            atol=1e-6,
-        ):
-            raise RuntimeError(
-                "Image affine changed during scrubbing."
-            )
+        original = _single_file_image(input_path)
+        output = _single_file_image(output_path)
+        if original.shape != output.shape or original.get_data_dtype() != output.get_data_dtype():
+            raise RuntimeError("Image dimensions or stored data type changed.")
+        if not np.allclose(original.affine, output.affine, rtol=1e-5, atol=1e-6):
+            raise RuntimeError("Image affine changed during scrubbing.")
+        for name in ("qform", "sform"):
+            left, lc = getattr(original, "get_" + name)(coded=True)
+            right, rc = getattr(output, "get_" + name)(coded=True)
+            if lc != rc or (lc and not np.allclose(left, right, rtol=1e-5, atol=1e-6)):
+                raise RuntimeError(f"Image {name} changed during scrubbing.")
+        if (original.dataobj.slope, original.dataobj.inter) != (output.dataobj.slope, output.dataobj.inter):
+            raise RuntimeError("Voxel intensity scaling changed during scrubbing.")
+        if original.header.get_zooms() != output.header.get_zooms() or original.header.get_xyzt_units() != output.header.get_xyzt_units():
+            raise RuntimeError("Image spacing or units changed during scrubbing.")
+        if output.header.extensions or any(bytes(output.header[field]).strip(b"\0 ") for field in TEXT_HEADER_FIELDS if field in output.header):
+            raise RuntimeError("Scrubbed header retains text or extensions.")
+        expected = expected_digest if expected_digest is not None else _stream_payload(input_path, original)
+        if _stream_payload(output_path, output) != expected:
+            raise RuntimeError("Voxel data changed during header scrubbing.")
     except Exception as exc:
-        raise RuntimeError(
-            "Scrubbed NIfTI failed validation: "
-            f"{output_path}\n{exc}"
-        ) from exc
+        raise RuntimeError(f"Scrubbed NIfTI failed validation: {output_path.name}: {exc}") from exc
+
 
 
 def process_one_file(
@@ -499,35 +512,25 @@ def process_one_file(
     # a failed retry must not destroy an earlier usable result.
 
     check_nifti_job(input_path, output_dir, "scrub")
-    scrub_nifti_header(
-        input_path=input_path,
-        output_path=output_nifti,
-    )
-
-    verify_nifti(
-        input_path=input_path,
-        output_path=output_nifti,
-    )
-
-    input_json = matching_json_path(
-        input_path
-    )
-
-    if input_json is not None:
-        copy_and_scrub_json(
-            input_json=input_json,
-            input_nifti=input_path,
-            output_json=output_json,
-        )
-    else:
-        print(
-            "WARNING: No JSON sidecar found for "
-            f"{relative_path}. Creating one from NIfTI metadata only."
-        )
-        create_json_without_input_sidecar(
-            input_nifti=input_path,
-            output_json=output_json,
-        )
+    output_nifti.parent.mkdir(parents=True, exist_ok=True)
+    # Temporary data lives outside the active scrubbed tree, so cancellation
+    # or an abrupt termination cannot expose a partially written NIfTI.
+    work_root = output_dir.parent / ".scrub_work"
+    work_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="scrub-", dir=work_root) as temp:
+        staged_nifti = Path(temp) / output_nifti.name
+        staged_json = Path(temp) / output_json.name
+        expected = scrub_nifti_header(input_path, staged_nifti)
+        verify_nifti(input_path, staged_nifti, expected)
+        input_json = matching_json_path(input_path)
+        if input_json is not None:
+            copy_and_scrub_json(input_json, input_path, staged_json)
+        else:
+            print(f"WARNING: No JSON sidecar found for {relative_path}. Creating one from NIfTI metadata only.")
+            create_json_without_input_sidecar(input_path, staged_json)
+        # Prepare the complete pair before replacing existing files.
+        staged_json.replace(output_json)
+        staged_nifti.replace(output_nifti)
 
     print(
         f"Scrubbed: {relative_path}"

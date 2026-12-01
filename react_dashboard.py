@@ -5441,8 +5441,8 @@ class CoCANoTAPI:
                            and self._verify_deface_outputs(stages))
             self.imaging_stage_state = {
                 "prepare": "complete" if prepared else unresolved_state("prepare") if same_context else "not_started",
-                "scrub": "complete" if scrubbed else "not_started",
-                "deface": "complete" if defaced else "not_started",
+                "scrub": "complete" if scrubbed else unresolved_state("scrub") if prepared and same_context else "not_started",
+                "deface": "complete" if defaced else unresolved_state("deface") if scrubbed and same_context else "not_started",
                 "review": "not_started", "metadata_bids": "not_started",
             }
             if defaced:

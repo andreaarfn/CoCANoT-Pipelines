@@ -95,6 +95,9 @@ class ImagingResourceTests(unittest.TestCase):
             with patch.object(resources, "require_memory") as memory, patch.object(resources, "require_disk"):
                 resources.check_nifti_job(path, tmp, "deface")
                 memory.assert_called_once_with(4 * 5 * 6 * 7 * 8 * 8 + 256 * resources.MIB)
+            with patch.object(resources, "require_memory") as memory, patch.object(resources, "require_disk"):
+                resources.check_nifti_job(path, tmp, "scrub")
+                memory.assert_called_once_with(320 * resources.MIB)
 
     def test_environment_does_not_mutate_parent(self):
         import os
