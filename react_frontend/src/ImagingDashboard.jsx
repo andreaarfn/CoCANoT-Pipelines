@@ -62,6 +62,16 @@ export default function ImagingDashboard({
   const [derivativesDir, setDerivativesDir] = useState("");
   const [bidsOutputDir, setBidsOutputDir] = useState("");
   const [overwrite, setOverwrite] = useState(false);
+  const [dwiPanel, setDwiPanel] = useState(false);
+  const [dwiCandidates, setDwiCandidates] = useState(null);
+  const [dwiLoading, setDwiLoading] = useState(false);
+  const [dwiMode, setDwiMode] = useState("topup_eddy");
+  const [dwiPrimary, setDwiPrimary] = useState("");
+  const [dwiReverse, setDwiReverse] = useState("");
+  const [dwiConfirmPair, setDwiConfirmPair] = useState(false);
+  const [dwiConfirmReverseB0, setDwiConfirmReverseB0] = useState(false);
+  const [dwiDefaceCorrected, setDwiDefaceCorrected] = useState(true);
+  const [dwiError, setDwiError] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Ready");
   const [logs, setLogs] = useState([]);
@@ -73,6 +83,7 @@ export default function ImagingDashboard({
   const [processStages, setProcessStages] = useState({
     prepare: "not_started",
     scrub: "not_started",
+    dwi: "not_started",
     deface: "not_started",
     review: "not_started",
     metadata_bids: "not_started",
@@ -448,6 +459,28 @@ export default function ImagingDashboard({
     }
   }
 
+  async function openDwiPanel() {
+    setDwiPanel(true);
+    setDwiLoading(true);
+    setDwiError("");
+    setDwiCandidates(null);
+    setDwiPrimary("");
+    setDwiReverse("");
+    setDwiConfirmPair(false);
+    setDwiConfirmReverseB0(false);
+    try {
+      const bridge = api();
+      if (!bridge?.imaging_dwi_candidates) throw new Error("DWI correction is unavailable in this build.");
+      const result = await bridge.imaging_dwi_candidates();
+      setDwiCandidates(result);
+      setDwiMode("topup_eddy");
+    } catch (error) {
+      setDwiError(String(error?.message || error));
+    } finally {
+      setDwiLoading(false);
+    }
+  }
+
   async function runOperation(operation) {
     const bridge = api();
 
@@ -459,6 +492,7 @@ export default function ImagingDashboard({
     const trackedOperation = [
       "prepare",
       "scrub",
+      "dwi",
       "deface",
       "review",
       "bids",
@@ -475,12 +509,13 @@ export default function ImagingDashboard({
           [stageKey]: "running",
         }));
         setActiveOperation(
-          ["prepare", "scrub", "deface"].includes(operation)
+          ["prepare", "scrub", "dwi", "deface"].includes(operation)
             ? operation
             : ""
         );
       }
 
+      if (operation === "prepare" || operation === "scrub") { setDwiPanel(false); setDwiCandidates(null); }
       setBusy(operation !== "review");
       setStatus(`Starting: ${operation}`);
 
@@ -491,6 +526,12 @@ export default function ImagingDashboard({
         derivatives_dir: derivativesDir,
         bids_output_dir: bidsOutputDir,
         overwrite,
+        dwi_mode: dwiMode,
+        dwi_primary: dwiPrimary,
+        dwi_reverse: dwiReverse,
+        dwi_confirm_pair: dwiConfirmPair,
+        dwi_confirm_reverse_b0: dwiConfirmReverseB0,
+        dwi_deface_corrected: dwiDefaceCorrected,
       });
 
       if (result?.log) {
@@ -899,7 +940,7 @@ export default function ImagingDashboard({
         number={3}
         complete={workflowCompletion[3]}
         title="Process imaging data"
-        subtitle="Prepare, scrub, and deface the selected imaging data."
+        subtitle="Prepare, scrub, optionally correct diffusion images, and deface the selected imaging data."
         open={openSection === 3}
         onToggle={() => setOpenSection(3)}
       >
@@ -958,6 +999,14 @@ export default function ImagingDashboard({
 
           <ProcessAction
             step="3C"
+            title="Diffusion Correction (Optional)"
+            description="Use FSL TOPUP + EDDY or EDDY only. Skip for ordinary de-identification."
+            state={processStages.dwi}
+            disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete"}
+            onClick={openDwiPanel}
+          />
+          <ProcessAction
+            step="3D"
             title="Deface"
             description="Create defaced copies for imaging review."
             state={processStages.deface}
@@ -967,6 +1016,63 @@ export default function ImagingDashboard({
 
         </div>
 
+        {dwiPanel && (
+          <section className={styles.rawPanel} aria-label="Optional diffusion correction">
+            <h3>Optional diffusion correction</h3>
+            <p>Experimental · CPU only · one acquisition at a time. Original images remain unchanged; corrected files are private and pending review.</p>
+            {dwiLoading && <p role="status">Checking prepared acquisitions and FSL tools…</p>}
+            {dwiError && <p role="alert">{dwiError}</p>}
+            {dwiCandidates && !dwiCandidates.available && <p role="status">{dwiCandidates.reason} Continue directly to Step 3D to skip.</p>}
+            {dwiCandidates?.available && (
+              <div style={{ display: "grid", gap: 12 }}>
+                <label className={styles.field}>
+                  <span>Correction method</span>
+                  <select value={dwiMode} disabled={busy} onChange={e => { setDwiMode(e.target.value); setDwiConfirmPair(false); }}>
+                    <option value="topup_eddy" disabled={!dwiCandidates.topup_ready}>TOPUP + EDDY — susceptibility, eddy-current and motion</option>
+                    <option value="eddy_only">EDDY only — eddy-current and motion</option>
+                  </select>
+                </label>
+                {!dwiCandidates.topup_ready && <p>TOPUP is not installed. Choose EDDY only explicitly or skip correction.</p>}
+                <label className={styles.field}>
+                  <span>Primary 4D DWI (gradient pair required)</span>
+                  <select value={dwiPrimary} disabled={busy} onChange={e => { setDwiPrimary(e.target.value); setDwiConfirmPair(false); }}>
+                    <option value="">Select diffusion acquisition…</option>
+                    {dwiCandidates.candidates.filter(c => c.has_gradients).map(c => <option key={c.value} value={c.value}>{c.value}</option>)}
+                  </select>
+                </label>
+                {dwiMode === "topup_eddy" && <>
+                  <label className={styles.field}>
+                    <span>Matching reverse phase-encoded reference</span>
+                    <select value={dwiReverse} disabled={busy} onChange={e => { setDwiReverse(e.target.value); setDwiConfirmPair(false); setDwiConfirmReverseB0(false); }}>
+                      <option value="">Select reverse-encoded reference…</option>
+                      {dwiCandidates.candidates.filter(c => c.value !== dwiPrimary).map(c => <option key={c.value} value={c.value}>{c.value}</option>)}
+                    </select>
+                  </label>
+                  <label className={styles.checkbox}>
+                    <input type="checkbox" checked={dwiConfirmReverseB0} disabled={busy} onChange={e => setDwiConfirmReverseB0(e.target.checked)}/>
+                    If the reference has no b-values, I confirm it is a single b=0 acquisition.
+                  </label>
+                </>}
+                <label className={styles.checkbox}>
+                  <input type="checkbox" checked={dwiConfirmPair} disabled={busy} onChange={e => setDwiConfirmPair(e.target.checked)}/>
+                  I confirm the selected inputs belong to the appropriate patient/acquisition context and the phase encoding/readout metadata are correct.
+                </label>
+                <button type="button" className={styles.ctaButton}
+                  disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete" || !dwiPrimary || !dwiConfirmPair || (dwiMode === "topup_eddy" && (!dwiReverse || dwiPrimary === dwiReverse || !dwiCandidates.topup_ready))}
+                  onClick={() => runOperation("dwi")}>Run selected correction</button>
+              </div>
+            )}
+            <button type="button" className={styles.secondaryButton} disabled={busy || dwiLoading} onClick={() => setDwiPanel(false)}>Close / skip</button>
+          </section>
+        )}
+        {processStages.dwi === "complete" && (
+          <div className={styles.infoStrip}>
+            <label className={styles.checkbox}>
+              <input type="checkbox" checked={dwiDefaceCorrected} disabled={busy} onChange={e => setDwiDefaceCorrected(e.target.checked)}/>
+              Also deface this session's corrected DWI during Step 3D (private output, not BIDS export).
+            </label>
+          </div>
+        )}
         <div className={styles.processFooter}>
           <label className={styles.checkbox}>
             <input
@@ -1320,6 +1426,7 @@ function ProcessProgress({ stages, activeOperation }) {
   const labels = {
     prepare: "Prepare NIfTI",
     scrub: "Scrub Headers",
+    dwi: "Optional Diffusion Correction",
     deface: "Deface",
   };
 
@@ -1335,8 +1442,8 @@ function ProcessProgress({ stages, activeOperation }) {
         <div>
           <strong>
             {activeOperation
-              ? `Step ${displayStep} of ${order.length}: ${labels[activeOperation]}`
-              : `${completedCount} of ${order.length} steps complete`}
+              ? activeOperation === "dwi" ? "Step 3C: Optional Diffusion Correction" : `Step ${displayStep} of ${order.length}: ${labels[activeOperation]}`
+              : `${completedCount} of ${order.length} required steps complete`}
           </strong>
           <span>
             {activeOperation

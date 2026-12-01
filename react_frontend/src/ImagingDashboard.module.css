@@ -3575,3 +3575,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Four processing cards, including optional DWI. */
+.processGrid { grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); }
