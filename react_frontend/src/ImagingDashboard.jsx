@@ -987,7 +987,8 @@ export default function ImagingDashboard({
           <ProcessAction
             step="3C"
             title="Deface"
-            description="Create defaced copies for imaging review."
+            description="Create defaced copies for imaging review. Verified existing outputs are skipped unless overwrite is enabled."
+            completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface}
             disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
@@ -1394,6 +1395,7 @@ function ProcessAction({
   title,
   description,
   state = "not_started",
+  completeActionLabel = "Reprocess",
   disabled,
   onClick,
 }) {
@@ -1423,7 +1425,7 @@ function ProcessAction({
       <p>{description}</p>
       <span className={styles.processActionLabel}>
         {state === "complete"
-          ? "Reprocess"
+          ? completeActionLabel
           : state === "failed" || state === "stopped"
             ? "Try again"
             : "Run"}
