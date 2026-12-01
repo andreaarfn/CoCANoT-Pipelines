@@ -114,8 +114,6 @@ EPHYS_SCRIPTS = EPHYS_DIR / "scripts"
 IMAGING_DICOM_CONVERTER = IMAGING_SCRIPTS / "dicom_to_nifti.py"
 IMAGING_HEADER_SCRUBBER = IMAGING_SCRIPTS / "scrub_nifti_header.py"
 IMAGING_DEFACER = IMAGING_SCRIPTS / "deface_nifti_with_pydeface.py"
-IMAGING_DWI_CORRECTOR = IMAGING_SCRIPTS / "dwi_correction.py"
-IMAGING_DWI_DEFACER = IMAGING_SCRIPTS / "deface_with_dwi.py"
 IMAGING_BIDS_CONVERTER = IMAGING_SCRIPTS / "nifti_to_bids.py"
 METADATA_DICTIONARY_DIR = ROOT / "MetadataPipeline" / "dictionaries"
 METADATA_DICTIONARY_PATTERN = re.compile(
@@ -689,9 +687,6 @@ class CoCANoTAPI:
         self.imaging_logs: list[str] = []
         self._imaging_command_lock = threading.RLock()
         self._imaging_starting = False
-        self._dwi_run = None
-        self._dwi_context = None
-        self._dwi_status = "not_started"
 
         self.ephys_process: subprocess.Popen[str] | None = None
         self.imaging_process: subprocess.Popen[str] | None = None
@@ -4080,71 +4075,9 @@ class CoCANoTAPI:
         }:
             self.imaging_stage_state["review"] = "not_started"
 
-    def _dwi_selection_context(self, config):
-        return (str(config.imaging.derivatives_dir.resolve()), self._imaging_selection_signature())
-
-    def _dwi_prepared_candidates(self, config, stages):
-        """Do not offer unrelated historical derivatives from a reused folder."""
-        root = stages["converted"].resolve()
-        signature = self._imaging_selection_signature()
-        entry = self._read_imaging_completion_history(config).get(signature, {})
-        prepared = []
-        if isinstance(entry, dict) and entry.get("stages", {}).get("scrub") == "complete":
-            for value in entry.get("prepared_files", []):
-                path = (root / str(value)).resolve()
-                if path.is_relative_to(root) and _is_nifti(path):
-                    prepared.append(path)
-        if self.dicom_input_paths:
-            # This workspace is selection-specific; do not use legacy matches.
-            prepared = self._all_nifti_files(stages["converted"]) if self._verify_prepare_outputs(stages) else []
-        elif not prepared and self.nifti_input_paths:
-            prepared = self._matched_selected_nifti_derivatives(stages["converted"])
-        result = []
-        for path in dict.fromkeys(p.resolve() for p in prepared):
-            if not path.is_relative_to(root) or not _is_nifti(path):
-                continue
-            rel = path.relative_to(root)
-            base = self._strip_nifti_suffix(path)
-            ext = ".nii.gz" if path.name.endswith(".nii.gz") else ".nii"
-            if (stages["scrubbed"] / rel.parent / f"{base}_scrubbed{ext}").is_file():
-                result.append(path)
-        return result
-
-    def _reset_dwi_session(self):
-        self._dwi_run = None
-        self._dwi_context = None
-        self._dwi_status = "not_started"
-        self.imaging_stage_state.pop("dwi", None)
-
     @_imaging_serialized(idle=True)
     def imaging_dwi_candidates(self):
-        config = load_imaging_config()
-        stages = self._imaging_stage_paths(config)
-        if self.imaging_stage_state.get("scrub") != "complete":
-            raise ValueError("Complete Step 3B before selecting diffusion acquisitions.")
-        from ImagingPipeline.scripts.dwi_correction import tools_for
-        from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
-        # Detection is independent of installed executables, including on Windows.
-        prepared = self._dwi_prepared_candidates(config, stages)
-        relatives = [source.relative_to(stages["converted"].resolve()).as_posix()
-                     for source in prepared]
-        candidates = scan_acquisitions(stages["converted"], stages["scrubbed"], relatives)
-        available, reason = True, ""
-        try:
-            tools_for("eddy_only")
-        except RuntimeError as exc:
-            available, reason = False, str(exc)
-        try:
-            tools_for("topup_eddy")
-            topup_ready = True
-        except RuntimeError:
-            topup_ready = False
-        return {"available": available, "reason": reason, "topup_ready": topup_ready,
-                "candidates": candidates,
-                "selection_context": list(self._dwi_selection_context(config)),
-                "screened_count": len(candidates),
-                "unverified_selection": not bool(candidates)}
-
+        raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
 
     def imaging_get_status(self) -> dict[str, Any]:
         """Lightweight polling endpoint: no filesystem scans."""
@@ -4153,7 +4086,7 @@ class CoCANoTAPI:
             "status": f"Running: {self.imaging_active_operation or 'preparing'}" if running else "Ready",
             "process_running": running,
             "active_operation": self.imaging_active_operation,
-            "process_stages": dict(self.imaging_stage_state, dwi=self._dwi_status),
+            "process_stages": dict(self.imaging_stage_state),
             "logs": list(self.imaging_logs[-1000:]),
         }
 
@@ -4180,12 +4113,6 @@ class CoCANoTAPI:
             except Exception:
                 self._refresh_imaging_review_stage()
 
-        if not process_running and self._dwi_context is not None:
-            try:
-                if self._dwi_context != self._dwi_selection_context(load_imaging_config()):
-                    self._reset_dwi_session()
-            except Exception:
-                self._reset_dwi_session()
         return {
             "selection_usage": usage,
             "processing_threads": thread_budget(),
@@ -4208,7 +4135,7 @@ class CoCANoTAPI:
             ),
             "process_running": process_running,
             "active_operation": self.imaging_active_operation,
-            "process_stages": dict(self.imaging_stage_state, dwi=self._dwi_status),
+            "process_stages": dict(self.imaging_stage_state),
             "awareness": awareness,
             "pipeline_state_path": (
                 str(Path(str(imaging.get("derivatives_dir", "") or "")) / PIPELINE_STATE_FILENAME)
@@ -8838,8 +8765,12 @@ class CoCANoTAPI:
             payload.get("operation", "")
         ).strip().lower()
 
+        # Reject stale clients before changing sources or touching output folders.
+        if operation == "dwi":
+            raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
+
         if (
-            operation in {"prepare", "scrub", "dwi", "deface", "review"}
+            operation in {"prepare", "scrub", "deface", "review"}
             and self._process_running(self.imaging_process)
         ):
             raise RuntimeError(
@@ -8870,14 +8801,11 @@ class CoCANoTAPI:
             config
         )
 
-        if self._dwi_context is not None and self._dwi_context != self._dwi_selection_context(config):
-            self._reset_dwi_session()
 
         if self.dicom_input_paths and operation != "prepare":
             self._sync_imaging_stage_state_from_disk(config)
 
         if operation == "prepare":
-            self._reset_dwi_session()
             if not overwrite:
                 try:
                     if self.dicom_input_paths:
@@ -8952,7 +8880,6 @@ class CoCANoTAPI:
             }
 
         if operation == "scrub":
-            self._reset_dwi_session()
             if self.imaging_stage_state.get("prepare") != "complete":
                 raise ValueError(
                     "Complete Prepare NIfTI before starting header scrubbing."
@@ -9007,87 +8934,6 @@ class CoCANoTAPI:
                 "active_operation": self.imaging_active_operation,
             }
 
-        if operation == "dwi":
-            if self.imaging_stage_state.get("scrub") != "complete":
-                raise ValueError("Complete Scrub Headers before diffusion correction.")
-            from ImagingPipeline.scripts.dwi_correction import tools_for
-            mode = str(payload.get("dwi_mode", ""))
-            if mode not in {"topup_eddy", "eddy_only"}:
-                raise ValueError("Choose a supported correction method.")
-            primary = str(payload.get("dwi_primary", "")).strip()
-            reverse = str(payload.get("dwi_reverse", "")).strip()
-            if not primary or (mode == "topup_eddy" and not reverse):
-                raise ValueError("Select the required acquisitions.")
-            if payload.get("dwi_confirm_pair") is not True:
-                raise ValueError("Confirm that the selected inputs and acquisition metadata are appropriate.")
-            allowed = {path.relative_to(stages["converted"].resolve()).as_posix()
-                       for path in self._dwi_prepared_candidates(config, stages)}
-            if primary not in allowed or (mode == "topup_eddy" and reverse not in allowed):
-                raise ValueError("The acquisitions must belong to the current verified prepared selection. Reopen Step 3C or prepare the acquisition again.")
-            # Reject plans from a previous selection and re-screen the exact
-            # selected files immediately before launching the worker.
-            context = payload.get("dwi_selection_context")
-            if context != list(self._dwi_selection_context(config)):
-                raise ValueError("Imaging selection changed. Rescan Step 3C before running correction.")
-            from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
-            rows = scan_acquisitions(stages["converted"], stages["scrubbed"],
-                                     [primary, reverse] if mode == "topup_eddy" else [primary])
-            selected = rows[0]
-            if not selected["primary_ready"]:
-                raise ValueError("Primary DWI is not eligible: " + "; ".join(selected["issues"]))
-            from ImagingPipeline.scripts.dwi_shells import resolve_shell_range
-            shell_mode = payload.get("dwi_shell_mode", "auto")
-            shell_manual = payload.get("dwi_shell_range")
-            shell_confirmed = payload.get("dwi_confirm_shells") is True
-            shell_range = resolve_shell_range(selected["shell_summary"], shell_mode, shell_manual, shell_confirmed)
-            if mode == "topup_eddy":
-                reference = next((ref for ref in selected["references"] if ref["value"] == reverse), None)
-                if reference is None:
-                    raise ValueError("Selected reference is not a compatible opposite-encoding baseline candidate.")
-                if reference["requires_b0_confirmation"] and payload.get("dwi_confirm_reverse_b0") is not True:
-                    raise ValueError("Confirm that the selected single-volume reference is genuinely b=0.")
-            tools_for(mode)
-            root = (config.imaging.derivatives_dir / "dwi_correction_pending_review").resolve()
-            final = config.imaging.bids_output_dir.resolve()
-            if root.is_relative_to(final) or final.is_relative_to(root):
-                raise ValueError("Use separate derivatives and final BIDS folders for DWI correction.")
-            import uuid
-            run_dir = root / uuid.uuid4().hex
-            root.mkdir(parents=True, exist_ok=True)
-            self._dwi_run = None
-            self._dwi_context = self._dwi_selection_context(config)
-            self._dwi_status = "running"
-            self._begin_imaging_stage("dwi", [run_dir])
-            command = [sys.executable, "-u", str(IMAGING_DWI_CORRECTOR),
-                       "--prepared-root", str(stages["converted"]), "--scrubbed-root", str(stages["scrubbed"]),
-                       "--primary", primary, "--mode", mode, "--output", str(run_dir),
-                       "--shell-mode", shell_mode, "--shell-range", str(shell_range)]
-            if shell_confirmed:
-                command.append("--confirm-shells")
-            if mode == "topup_eddy":
-                command.extend(["--reverse", reverse])
-                if payload.get("dwi_confirm_reverse_b0") is True:
-                    command.append("--confirm-reverse-b0")
-
-            def finish_dwi(return_code):
-                verified = return_code == 0 and (run_dir / "correction_manifest.json").is_file()
-                self._dwi_status = "complete" if verified else "failed"
-                self._dwi_run = run_dir if verified else None
-                self._finish_imaging_stage("dwi", 0 if verified else 1)
-                if verified:
-                    self._imaging_log(f"Corrected DWI is private. Step 3D can deface it separately. Run folder: {run_dir}")
-
-            try:
-                self._start_process(command=command, workflow="imaging",
-                                    description="Optional DWI correction", on_complete=finish_dwi)
-            except Exception:
-                self._dwi_status = "failed"
-                self._fail_imaging_stage("dwi")
-                raise
-            return {"ok": True, "state": "running", "status": "DWI correction started",
-                    "process_stages": dict(self.imaging_stage_state, dwi=self._dwi_status),
-                    "active_operation": self.imaging_active_operation}
-
         if operation == "deface":
             if self.imaging_stage_state.get("scrub") != "complete":
                 raise ValueError(
@@ -9107,13 +8953,10 @@ class CoCANoTAPI:
                 ],
             )
 
-            include_corrected = (self._dwi_run is not None and self._dwi_status == "complete"
-                                 and self._dwi_context == self._dwi_selection_context(config)
-                                 and payload.get("dwi_deface_corrected", True) is True)
             command = [
                 sys.executable,
                 "-u",
-                str(IMAGING_DWI_DEFACER if include_corrected else IMAGING_DEFACER),
+                str(IMAGING_DEFACER),
                 "--input-dir",
                 str(stages["scrubbed"]),
                 "--output-dir",
@@ -9121,17 +8964,6 @@ class CoCANoTAPI:
                 "--log-dir",
                 str(stages["logs"] / "pydeface"),
             ]
-            if include_corrected:
-                command.extend(["--dwi-run", str(self._dwi_run)])
-                # The normal stop cleanup should also remove newly created
-                # corrected-deface outputs, but never the corrected input.
-                corrected_roots = [self._dwi_run / "defaced", self._dwi_run / "logs"]
-                context = self._imaging_cleanup_context
-                if context is not None:
-                    context["roots"].extend(_resolve_text(path) for path in corrected_roots)
-                    context["before"].update(self._snapshot_imaging_files(corrected_roots))
-                self._imaging_log("Step 3D will also deface the corrected DWI in its private folder.")
-
             if overwrite:
                 command.append("--overwrite")
 
@@ -10322,9 +10154,6 @@ class CoCANoTAPI:
                     "message": message, "problems": [message]}
         self.imaging_stage_state[operation] = "stopped"
         self._stop_process("imaging")
-        if operation == "dwi":
-            self._dwi_status = "stopped"
-            self._dwi_run = None
         removed = self._cleanup_stopped_imaging_stage(
             operation
         )
@@ -16752,7 +16581,7 @@ class CoCANoTAPI:
 
         process_options = {}
         monitor_memory = False
-        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "dwi", "deface"}:
+        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
             process_options["env"] = processing_environment()
             # Windows PyDeface crosses into a WSL guest. Host RAM and native
             # process termination do not establish the guest memory/cancellation
@@ -16840,10 +16669,6 @@ class CoCANoTAPI:
                     self._imaging_log(f"RAM safeguard could not confirm process termination: {exc}. Do not restart yet.")
                     # Keep the active process reference; retry if still running.
                 else:
-                    if operation == "dwi":
-                        self._dwi_status = "failed"
-                        self._dwi_run = None
-                        self._cleanup_stopped_imaging_stage(operation)
                     # Series/scrub/deface publish verified work items separately.
                     # Do not roll back completed acquisitions on automatic stop.
                     self._finish_imaging_stage(operation, 1)
@@ -16953,7 +16778,7 @@ class CoCANoTAPI:
         if not self._process_running(process):
             return
 
-        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "dwi", "deface"}:
+        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
             # Only target the process group created for this imaging worker.
             # Windows can enumerate native descendants; WSL guest descendants
             # are not guaranteed to be visible to this host-side API.

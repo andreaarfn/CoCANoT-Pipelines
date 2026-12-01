@@ -1,4 +1,6 @@
-# Optional diffusion correction (experimental)
+# Optional diffusion correction (experimental) (archived experiment)
+
+**Disabled in the desktop workflow.** The active stages are 3A Prepare NIfTI, 3B Scrub Headers, and 3C Deface. The experimental scripts and tests below are retained for future scientific validation; the desktop bridge rejects correction requests. Previously created private corrected outputs are not removed, automatically defaced, or selected for export. The following describes the historical experiment, not available UI functionality.
 
 HCP-inspired subset, not the full HCP pipeline. CPU FSL TOPUP, BET and EDDY
 (or BET + EDDY without susceptibility correction). No mandatory new Python

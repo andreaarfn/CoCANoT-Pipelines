@@ -74,19 +74,6 @@ export default function ImagingDashboard({
   const [derivativesDir, setDerivativesDir] = useState("");
   const [bidsOutputDir, setBidsOutputDir] = useState("");
   const [overwrite, setOverwrite] = useState(false);
-  const [dwiPanel, setDwiPanel] = useState(false);
-  const [dwiCandidates, setDwiCandidates] = useState(null);
-  const [dwiLoading, setDwiLoading] = useState(false);
-  const [dwiRoles, setDwiRoles] = useState({});
-  const [dwiPlans, setDwiPlans] = useState({});
-  const [dwiFilter, setDwiFilter] = useState("relevant");
-  const [dwiPage, setDwiPage] = useState(0);
-  const [dwiPrimary, setDwiPrimary] = useState("");
-
-  const [dwiConfirmPair, setDwiConfirmPair] = useState(false);
-  const [dwiConfirmReverseB0, setDwiConfirmReverseB0] = useState(false);
-  const [dwiDefaceCorrected, setDwiDefaceCorrected] = useState(true);
-  const [dwiError, setDwiError] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Ready");
   const [logs, setLogs] = useState([]);
@@ -98,7 +85,6 @@ export default function ImagingDashboard({
   const [processStages, setProcessStages] = useState({
     prepare: "not_started",
     scrub: "not_started",
-    dwi: "not_started",
     deface: "not_started",
     review: "not_started",
     metadata_bids: "not_started",
@@ -490,101 +476,6 @@ export default function ImagingDashboard({
     }
   }
 
-  async function openDwiPanel() {
-    if (busy || selectingRef.current || commandPendingRef.current) return;
-    commandPendingRef.current = true;
-    mutationGenerationRef.current += 1;
-    setDwiPanel(true);
-    setDwiLoading(true);
-    setDwiError("");
-    setDwiCandidates(null);
-    setDwiPrimary("");
-    setDwiRoles({});
-    setDwiPlans({});
-    setDwiPage(0);
-    setDwiFilter("relevant");
-    setDwiConfirmPair(false);
-    setDwiConfirmReverseB0(false);
-    try {
-      const bridge = api();
-      if (!bridge?.imaging_dwi_candidates) throw new Error("DWI correction is unavailable in this build.");
-      const result = checkImagingRequest(await bridge.imaging_dwi_candidates());
-      setDwiCandidates(result);
-      setDwiPrimary(result.candidates.find(c => c.primary_ready)?.value || "");
-    } catch (error) {
-      setDwiError(String(error?.message || error));
-    } finally {
-      setDwiLoading(false);
-      commandPendingRef.current = false;
-      fullRefreshRef.current = true;
-    }
-  }
-
-  // Derive recommendations from the evidence, not from overrides.
-  // Overrides affect workflow choices, never scientific eligibility.
-  const dwiRows = dwiCandidates?.candidates ?? [];
-  const roleFor = row => dwiRoles[row.value] || row.role;
-  const dwiSelected = dwiRows.find(row => row.value === dwiPrimary);
-  const dwiPlan = dwiPlans[dwiPrimary] || {};
-  const shellSummary = dwiSelected?.shell_summary;
-  const shellMode = dwiPlan.shellMode || "auto";
-  const shellManual = dwiPlan.shellRange ?? String(shellSummary?.recommended_range ?? 50);
-  const shellRange = shellMode === "manual" ? Number(shellManual) : shellSummary?.recommended_range;
-  const shellValid = Boolean(shellSummary && Number.isInteger(shellRange) && shellRange >= 1 &&
-    shellRange <= shellSummary.max_manual_range && shellSummary.min_weighted !== null &&
-    shellSummary.min_weighted - shellSummary.max_baseline > shellRange);
-  const shellNeedsConfirm = shellMode === "manual" || shellRange !== shellSummary?.default_range;
-  const shellCanRun = shellValid && (!shellNeedsConfirm || dwiPlan.confirmShells === true);
-  const shellLabels = {single_shell:"Likely single-shell", multi_shell:"Likely multi-shell",
-    uncertain:"Shell pattern needs review", baseline_only:"Baseline only"};
-  const dwiReferences = (dwiSelected?.references || []).filter(ref => {
-    const row = dwiRows.find(item => item.value === ref.value);
-    return row && roleFor(row) !== "ignore" && (
-      roleFor(row) === "reference" || (!ref.requires_b0_confirmation && ["primary", "review"].includes(roleFor(row)))
-    );
-  });
-  const dwiVerifiedReferences = dwiReferences.filter(ref => !ref.requires_b0_confirmation);
-  const dwiRecommended = dwiSelected?.primary_ready ? (dwiVerifiedReferences.length ? "topup_eddy" : "eddy_only") : "skip";
-  const dwiMode = dwiPlan.mode && dwiPlan.mode !== "auto" ? dwiPlan.mode : dwiRecommended;
-  const dwiReverse = dwiPlan.reverse !== undefined ? dwiPlan.reverse :
-    dwiVerifiedReferences.length === 1 ? dwiVerifiedReferences[0].value : "";
-  const dwiReference = dwiReferences.find(ref => ref.value === dwiReverse);
-  const dwiCanRun = Boolean(dwiCandidates?.available && dwiSelected?.primary_ready &&
-    roleFor(dwiSelected) === "primary" && dwiMode !== "skip" && dwiConfirmPair && shellCanRun &&
-    (dwiMode === "eddy_only" || (dwiMode === "topup_eddy" && dwiCandidates.topup_ready &&
-      dwiReference && (!dwiReference.requires_b0_confirmation || dwiConfirmReverseB0))));
-  const dwiCounts = {
-    diffusion: dwiRows.filter(r => r.classification === "diffusion").length,
-    reference: dwiRows.filter(r => r.classification === "baseline").length,
-    attention: dwiRows.filter(r => ["possible_diffusion", "unknown"].includes(r.classification) ||
-      (r.classification === "diffusion" && !r.primary_ready)).length,
-    other: dwiRows.filter(r => r.classification === "no_evidence").length,
-  };
-  const dwiVisibleRows = dwiRows.filter(row => dwiFilter === "all" ||
-    (dwiFilter === "relevant" && (row.classification !== "no_evidence" || dwiRoles[row.value])) ||
-    (dwiFilter === "attention" && (["possible_diffusion", "unknown"].includes(row.classification) ||
-      (row.classification === "diffusion" && !row.primary_ready))) ||
-    (dwiFilter === "other" && row.classification === "no_evidence"));
-  const dwiPageCount = Math.max(1, Math.ceil(dwiVisibleRows.length / 25));
-  const dwiShownPage = Math.min(dwiPage, dwiPageCount - 1);
-  const dwiRoleLabels = {primary:"Primary DWI", reference:"Baseline / reverse reference", review:"Needs review", other:"Not diffusion", ignore:"Ignore"};
-  const dwiClassLabels = {diffusion:"DWI detected", baseline:"Baseline candidate", possible_diffusion:"Possible diffusion", unknown:"Unable to classify", no_evidence:"No diffusion evidence"};
-  const dwiMethodLabels = {topup_eddy:"TOPUP + EDDY", eddy_only:"EDDY only", reference:"Reference only", review:"Needs review", skip:"Skip"};
-  function resetDwiConfirmation() {
-    setDwiConfirmPair(false);
-    setDwiConfirmReverseB0(false);
-  }
-  function updateDwiRole(row, role) {
-    setDwiRoles(current => ({...current, [row.value]:role}));
-    resetDwiConfirmation();
-    if (role === "primary") setDwiPrimary(row.value);
-    else if (row.value === dwiPrimary) setDwiPrimary("");
-  }
-  function updateDwiPlan(patch) {
-    setDwiPlans(current => ({...current, [dwiPrimary]:{...current[dwiPrimary], ...patch}}));
-    resetDwiConfirmation();
-  }
-
   async function runOperation(operation) {
     const bridge = api();
 
@@ -594,13 +485,11 @@ export default function ImagingDashboard({
     }
 
     if (busy || selectingRef.current || commandPendingRef.current) return;
-    if (operation === "dwi" && !dwiCanRun) return;
     commandPendingRef.current = true;
     mutationGenerationRef.current += 1;
     const trackedOperation = [
       "prepare",
       "scrub",
-      "dwi",
       "deface",
       "review",
       "bids",
@@ -617,13 +506,12 @@ export default function ImagingDashboard({
           [stageKey]: "running",
         }));
         setActiveOperation(
-          ["prepare", "scrub", "dwi", "deface"].includes(operation)
+          ["prepare", "scrub", "deface"].includes(operation)
             ? operation
             : ""
         );
       }
 
-      if (operation === "prepare" || operation === "scrub") { setDwiPanel(false); setDwiCandidates(null); }
       setBusy(operation !== "review");
       setStatus(`Starting: ${operation}`);
 
@@ -634,16 +522,6 @@ export default function ImagingDashboard({
         derivatives_dir: derivativesDir,
         bids_output_dir: bidsOutputDir,
         overwrite,
-        dwi_mode: dwiMode,
-        dwi_primary: dwiPrimary,
-        dwi_reverse: dwiReverse,
-        dwi_selection_context: dwiCandidates?.selection_context,
-        dwi_confirm_pair: dwiConfirmPair,
-        dwi_confirm_reverse_b0: dwiConfirmReverseB0,
-        dwi_shell_mode: shellMode,
-        dwi_shell_range: shellMode === "manual" ? shellRange : null,
-        dwi_confirm_shells: dwiPlan.confirmShells === true,
-        dwi_deface_corrected: dwiDefaceCorrected,
       }));
 
       if (result?.log) {
@@ -1124,14 +1002,6 @@ export default function ImagingDashboard({
 
           <ProcessAction
             step="3C"
-            title="Diffusion Correction (Optional)"
-            description="Use FSL TOPUP + EDDY or EDDY only. Skip for ordinary de-identification."
-            state={processStages.dwi}
-            disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete"}
-            onClick={openDwiPanel}
-          />
-          <ProcessAction
-            step="3D"
             title="Deface"
             description="Create defaced copies for imaging review."
             state={processStages.deface}
@@ -1141,161 +1011,6 @@ export default function ImagingDashboard({
 
         </div>
 
-        {dwiPanel && (
-          <section className={styles.rawPanel} aria-label="Optional diffusion correction">
-            <div className={styles.dwiPanelHeading}>
-              <div><h3>Diffusion detection & correction</h3><p className={styles.muted}>Screening uses image headers and gradient sidecars. Recommendations indicate eligibility, not measured distortion or a requirement to correct.</p></div>
-              <button type="button" className={styles.secondaryButton} disabled={busy || selecting || dwiLoading} onClick={openDwiPanel}>Rescan</button>
-            </div>
-            {dwiLoading && <p role="status">Screening prepared acquisitions and checking FSL tools…</p>}
-            {dwiError && <p role="alert">{dwiError}</p>}
-            {dwiCandidates && <>
-              <div className={styles.dwiSummary}>
-                <div><strong>{dwiCounts.diffusion}</strong><span>DWI detected</span></div>
-                <div><strong>{dwiCounts.reference}</strong><span>Baseline candidates</span></div>
-                <div><strong>{dwiCounts.attention}</strong><span>Need review</span></div>
-                <div><strong>{dwiCounts.other}</strong><span>No diffusion evidence</span></div>
-              </div>
-              {dwiCandidates.unverified_selection ? <p role="status">No verified prepared images could be associated with this selection. Re-run preparation and scrubbing. This is not a negative diffusion result.</p> :
-                dwiCounts.diffusion === 0 && dwiCounts.reference === 0 && dwiCounts.attention === 0 &&
-                <p role="status">No diffusion-specific evidence was found in the screened files. Step 3C is not applicable unless you identify a relevant acquisition. Continue directly to Step 3D.</p>}
-              {!dwiCandidates.available && <p role="status">{dwiCandidates.reason} Detection and manual review are still available; correction is disabled.</p>}
-              {dwiCandidates.available && !dwiCandidates.topup_ready && <p>TOPUP is unavailable. You may explicitly choose EDDY only or skip correction; there is no automatic fallback.</p>}
-              <div className={styles.dwiPanelHeading}>
-                <label className={styles.field}><span>Show acquisitions</span>
-                  <select value={dwiFilter} disabled={busy} onChange={e => {setDwiFilter(e.target.value); setDwiPage(0);}}>
-                    <option value="relevant">Diffusion & review candidates</option>
-                    <option value="attention">Needs review</option>
-                    <option value="other">No diffusion evidence</option>
-                    <option value="all">All screened files</option>
-                  </select>
-                </label>
-                <span className={styles.muted}>{dwiVisibleRows.length} shown of {dwiRows.length} screened</span>
-              </div>
-              <div className={styles.tableWrapper}>
-                <table className={styles.table}>
-                  <thead><tr><th>Acquisition</th><th>Detected type / evidence</th><th>Recommendation</th><th>Manual role</th></tr></thead>
-                  <tbody>
-                    {dwiVisibleRows.slice(dwiShownPage*25, (dwiShownPage+1)*25).map(row => (
-                      <tr key={row.value} className={row.value === dwiPrimary ? styles.dwiSelectedRow : ""}>
-                        <td className={styles.dwiFilename}><strong title={row.value}>{row.value.split(/[\\/]/).pop()}</strong><div className={styles.mutedSmall}>{row.volumes ?? "?"} volumes · {row.b0_count ?? "?"} baseline · {row.weighted_count ?? "?"} weighted</div>{row.shell_summary && <div className={styles.mutedSmall}>{shellLabels[row.shell_summary.kind]}</div>}</td>
-                        <td><strong>{dwiClassLabels[row.classification]}</strong>
-                          <div className={styles.mutedSmall}>{row.evidence.join(" · ")}</div>
-                          {row.phase_encoding && <div className={styles.mutedSmall}>PE {row.phase_encoding} · {row.readout_time} s readout</div>}
-                          {row.issues.length > 0 && <details><summary>{row.issues.length} note(s)</summary>{row.issues.map((issue,i)=><p key={i}>{issue}</p>)}</details>}
-                        </td>
-                        <td>{dwiMethodLabels[row.recommendation]}{row.references.length > 0 && <div className={styles.mutedSmall}>{row.references.filter(r=>!r.requires_b0_confirmation).length} validated b0 candidate(s)</div>}</td>
-                        <td><select aria-label={"Role for "+row.value} value={roleFor(row)} disabled={busy} onChange={e=>updateDwiRole(row,e.target.value)}>
-                          {Object.entries(dwiRoleLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-                        </select>
-                        {dwiRoles[row.value] && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={()=>{setDwiRoles(current=>{const next={...current};delete next[row.value];return next;}); resetDwiConfirmation();}}>Reset role</button>}
-                        {roleFor(row)==="primary" && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={()=>{setDwiPrimary(row.value);resetDwiConfirmation();}}>Configure</button>}
-                        </td>
-                      </tr>
-                    ))}
-                    {dwiVisibleRows.length === 0 && <tr><td colSpan={4}>No acquisitions in this view.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-              {dwiPageCount > 1 && <div className={styles.sectionActions}>
-                <button type="button" className={styles.secondaryButton} disabled={dwiShownPage===0} onClick={()=>setDwiPage(dwiShownPage-1)}>Previous</button>
-                <span>Page {dwiShownPage+1} of {dwiPageCount}</span>
-                <button type="button" className={styles.secondaryButton} disabled={dwiShownPage+1===dwiPageCount} onClick={()=>setDwiPage(dwiShownPage+1)}>Next</button>
-              </div>}
-              <div className={styles.dwiConfiguration}>
-                <h4>Configure one acquisition</h4>
-                <p className={styles.muted}>Manual roles and methods are editable for this scan. They cannot bypass gradient, geometry, or acquisition-parameter validation.</p>
-                <label className={styles.field}><span>Primary diffusion acquisition</span>
-                  <select value={dwiPrimary} disabled={busy} onChange={e=>{setDwiPrimary(e.target.value);resetDwiConfirmation();}}>
-                    <option value="">Select a primary DWI…</option>
-                    {dwiRows.filter(r=>roleFor(r)==="primary").map(r=><option key={r.value} value={r.value}>{r.value.split(/[\\/]/).pop()}{r.primary_ready?"":" — needs review"}</option>)}
-                  </select>
-                </label>
-                {dwiSelected && <>
-                  {!dwiSelected.primary_ready && <p role="alert">This file is not correction-ready. {dwiSelected.issues.join(" ")}</p>}
-                  <label className={styles.field}><span>Correction method</span>
-                    <select value={dwiPlan.mode || "auto"} disabled={busy} onChange={e=>updateDwiPlan({mode:e.target.value})}>
-                      <option value="auto">Auto — {dwiMethodLabels[dwiRecommended]}</option>
-                      <option value="topup_eddy">TOPUP + EDDY</option>
-                      <option value="eddy_only">EDDY only</option>
-                      <option value="skip">Skip correction</option>
-                    </select>
-                  </label>
-                  {dwiMode==="eddy_only" && <p className={styles.muted}>EDDY only does not correct susceptibility distortion.</p>}
-                  {dwiMode==="topup_eddy" && <>
-                    <label className={styles.field}><span>Reverse phase-encoded reference</span>
-                      <select value={dwiReverse} disabled={busy} onChange={e=>updateDwiPlan({reverse:e.target.value})}>
-                        <option value="">Choose matching reference…</option>
-                        {dwiReferences.map(r=><option key={r.value} value={r.value}>{r.value}{r.requires_b0_confirmation?" — confirm b=0":""}</option>)}
-                      </select>
-                    </label>
-                    {dwiReferences.length===0 && <p>No compatible reference is selected. To nominate a single-volume reference with no gradients, set its role to Baseline / reverse reference in the table. Only compatible geometry and phase encoding are accepted.</p>}
-                    {dwiReference?.requires_b0_confirmation && <label className={styles.checkbox}>
-                      <input type="checkbox" checked={dwiConfirmReverseB0} disabled={busy} onChange={e=>{setDwiConfirmReverseB0(e.target.checked);setDwiConfirmPair(false);}}/>
-                      I confirm this single-volume reference is genuinely b=0.
-                    </label>}
-                  </>}
-                  {dwiMode!=="skip" && shellSummary && <section className={styles.shellCard} aria-label="Diffusion shell settings">
-                    <div className={styles.shellHeading}>
-                      <div><h4>Diffusion shells</h4><p className={styles.muted}>{shellLabels[shellSummary.kind]} · estimated from original b-values</p></div>
-                      <span className={styles.shellTag}>{shellSummary.baseline_count} baseline · {shellSummary.weighted_count} weighted</span>
-                    </div>
-                    <div className={styles.shellGroups}>
-                      {shellSummary.shells.slice(0,8).map((group,i)=><div key={i}>
-                        <span>Weighted group {i+1}</span>
-                        <strong>b ≈ {Number(group.center.toFixed(1))}</strong>
-                        <small>{group.min === group.max ? group.min : group.min+"–"+group.max} s/mm² · {group.count} volumes</small>
-                      </div>)}
-                      {shellSummary.shell_count>8 && <p className={styles.muted}>+{shellSummary.shell_count-8} additional groups</p>}
-                    </div>
-                    <details className={styles.shellDetails}>
-                      <summary>View original b-value distribution ({shellSummary.distinct_count} distinct)</summary>
-                      <div className={styles.shellDistribution}>
-                        {shellSummary.distribution.map(item=><div key={item.b} className={styles.shellBarRow}>
-                          <span>{item.b}</span><div className={styles.shellTrack}><div style={{width: (100*item.count/Math.max(1,...shellSummary.distribution.map(x=>x.count)))+"%"}}/></div><span>{item.count} vol.</span>
-                        </div>)}
-                        {shellSummary.distinct_count>shellSummary.distribution.length && <p>Showing first 100 distinct values. Inspect the original .bval file for the complete distribution.</p>}
-                      </div>
-                    </details>
-                    <div className={styles.shellSetting}>
-                      <label className={styles.field}><span>Shell tolerance (s/mm²)</span>
-                        <select value={shellMode} disabled={busy} onChange={e=>updateDwiPlan({shellMode:e.target.value,confirmShells:false})}>
-                          <option value="auto">{shellSummary.recommended_range==null ? "Recommended — review required" : "Recommended — "+shellSummary.recommended_range+" s/mm²"}</option>
-                          <option value="manual">Manual adjustment</option>
-                        </select>
-                      </label>
-                      {shellMode==="manual" && <label className={styles.field}><span>Custom tolerance (1–{shellSummary.max_manual_range})</span>
-                        <input type="number" min={1} max={shellSummary.max_manual_range} step={1} value={shellManual} disabled={busy} onChange={e=>updateDwiPlan({shellRange:e.target.value,confirmShells:false})}/>
-                      </label>}
-                    </div>
-                    <p className={styles.muted}>{shellSummary.reason}</p>
-                    <p className={styles.muted}>EDDY normally uses 50 s/mm². A wider range can group nearby b-values but may merge distinct shells. The measured b-values are not changed, and EDDY's shell validation stays enabled.</p>
-                    {!shellValid && <p role="alert">{shellMode==="auto" ? "No safe automatic range. Check the protocol, choose Manual adjustment, or skip." : "Enter a valid whole-number tolerance that does not overlap the baseline and weighted values."}</p>}
-                    {shellValid && shellNeedsConfirm && <label className={styles.checkbox}>
-                      <input type="checkbox" checked={dwiPlan.confirmShells===true} disabled={busy} onChange={e=>updateDwiPlan({confirmShells:e.target.checked})}/>
-                      I checked the intended acquisition shells and approve this {shellRange} s/mm² tolerance.
-                    </label>}
-                  </section>}
-                  {dwiMode!=="skip" && <label className={styles.checkbox}>
-                    <input type="checkbox" checked={dwiConfirmPair} disabled={busy} onChange={e=>setDwiConfirmPair(e.target.checked)}/>
-                    I confirm the inputs belong to the appropriate patient/session and the acquisition parameters are correct.
-                  </label>}
-                  <button type="button" className={styles.ctaButton} disabled={busy || selecting || selectionBlocked || dwiLoading || processStages.scrub!=="complete" || !dwiCanRun} onClick={()=>runOperation("dwi")}>Run selected correction</button>
-                </>}
-                <p className={styles.muted}>Experimental · CPU only · one acquisition at a time. Corrected outputs stay private pending defacing and review.</p>
-              </div>
-            </>}
-            <button type="button" className={styles.secondaryButton} disabled={busy || dwiLoading} onClick={()=>setDwiPanel(false)}>Close / skip</button>
-          </section>
-        )}
-        {processStages.dwi === "complete" && (
-          <div className={styles.infoStrip}>
-            <label className={styles.checkbox}>
-              <input type="checkbox" checked={dwiDefaceCorrected} disabled={busy} onChange={e => setDwiDefaceCorrected(e.target.checked)}/>
-              Also deface this session's corrected DWI during Step 3D (private output, not BIDS export).
-            </label>
-          </div>
-        )}
         <div className={styles.processFooter}>
           <label className={styles.checkbox}>
             <input
@@ -1649,7 +1364,6 @@ function ProcessProgress({ stages, activeOperation }) {
   const labels = {
     prepare: "Prepare NIfTI",
     scrub: "Scrub Headers",
-    dwi: "Optional Diffusion Correction",
     deface: "Deface",
   };
 
@@ -1665,7 +1379,7 @@ function ProcessProgress({ stages, activeOperation }) {
         <div>
           <strong>
             {activeOperation
-              ? activeOperation === "dwi" ? "Step 3C: Optional Diffusion Correction" : `Step ${displayStep} of ${order.length}: ${labels[activeOperation]}`
+              ? `Step ${displayStep} of ${order.length}: ${labels[activeOperation]}`
               : `${completedCount} of ${order.length} required steps complete`}
           </strong>
           <span>
