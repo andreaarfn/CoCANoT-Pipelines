@@ -4121,22 +4121,28 @@ class CoCANoTAPI:
         if self.imaging_stage_state.get("scrub") != "complete":
             raise ValueError("Complete Step 3B before selecting diffusion acquisitions.")
         from ImagingPipeline.scripts.dwi_correction import tools_for
+        from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
+        # Detection is independent of installed executables, including on Windows.
+        prepared = self._dwi_prepared_candidates(config, stages)
+        relatives = [source.relative_to(stages["converted"].resolve()).as_posix()
+                     for source in prepared]
+        candidates = scan_acquisitions(stages["converted"], stages["scrubbed"], relatives)
+        available, reason = True, ""
         try:
             tools_for("eddy_only")
         except RuntimeError as exc:
-            return {"available": False, "reason": str(exc), "candidates": []}
+            available, reason = False, str(exc)
         try:
             tools_for("topup_eddy")
             topup_ready = True
         except RuntimeError:
             topup_ready = False
-        candidates = []
-        for source in self._dwi_prepared_candidates(config, stages):
-            relative = source.relative_to(stages["converted"].resolve())
-            base = self._strip_nifti_suffix(source)
-            gradients = all(source.with_name(base + ext).is_file() for ext in (".bval", ".bvec"))
-            candidates.append({"value": relative.as_posix(), "has_gradients": gradients})
-        return {"available": True, "topup_ready": topup_ready, "candidates": candidates}
+        return {"available": available, "reason": reason, "topup_ready": topup_ready,
+                "candidates": candidates,
+                "selection_context": list(self._dwi_selection_context(config)),
+                "screened_count": len(candidates),
+                "unverified_selection": not bool(candidates)}
+
 
     def imaging_get_status(self) -> dict[str, Any]:
         """Lightweight polling endpoint: no filesystem scans."""
@@ -8950,6 +8956,23 @@ class CoCANoTAPI:
                        for path in self._dwi_prepared_candidates(config, stages)}
             if primary not in allowed or (mode == "topup_eddy" and reverse not in allowed):
                 raise ValueError("The acquisitions must belong to the current verified prepared selection. Reopen Step 3C or prepare the acquisition again.")
+            # Reject plans from a previous selection and re-screen the exact
+            # selected files immediately before launching the worker.
+            context = payload.get("dwi_selection_context")
+            if context != list(self._dwi_selection_context(config)):
+                raise ValueError("Imaging selection changed. Rescan Step 3C before running correction.")
+            from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
+            rows = scan_acquisitions(stages["converted"], stages["scrubbed"],
+                                     [primary, reverse] if mode == "topup_eddy" else [primary])
+            selected = rows[0]
+            if not selected["primary_ready"]:
+                raise ValueError("Primary DWI is not eligible: " + "; ".join(selected["issues"]))
+            if mode == "topup_eddy":
+                reference = next((ref for ref in selected["references"] if ref["value"] == reverse), None)
+                if reference is None:
+                    raise ValueError("Selected reference is not a compatible opposite-encoding baseline candidate.")
+                if reference["requires_b0_confirmation"] and payload.get("dwi_confirm_reverse_b0") is not True:
+                    raise ValueError("Confirm that the selected single-volume reference is genuinely b=0.")
             tools_for(mode)
             root = (config.imaging.derivatives_dir / "dwi_correction_pending_review").resolve()
             final = config.imaging.bids_output_dir.resolve()

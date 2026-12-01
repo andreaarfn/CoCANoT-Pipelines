@@ -7,8 +7,22 @@ and make them available on PATH or through FSLDIR. Native macOS/Linux only;
 Windows WSL correction is disabled until memory, execution and cancellation
 are validated. Original Windows imaging still works.
 
-After Step 3B, explicitly choose a primary 4D diffusion acquisition and, for
-TOPUP, the matching reverse PE reference from the same patient/session.
+After Step 3B, open Step 3C to screen the verified prepared selection.
+Screening reads headers and small sidecars without loading voxel data. Valid
+4D gradients establish DWI evidence; b0-only acquisitions are baseline candidates.
+Incomplete diffusion evidence is flagged rather than assumed to be anatomical.
+No diffusion evidence is not proof of a non-DWI acquisition. Recommendations
+indicate eligibility, not whether distortion is present or correction is needed.
+TOPUP is recommended when a validated baseline with opposite PE and matching
+grid is available; EDDY only is offered otherwise if primary inputs qualify.
+Detection works even if FSL is absent. Tool availability is checked separately.
+Review automatic classifications, change roles (including ignore/not diffusion),
+and choose Auto, TOPUP + EDDY, EDDY only or Skip per primary acquisition.
+For a single-volume reference without gradients, manually nominate it as a
+reference and confirm b0. Multiple possible partners require manual selection.
+Manual roles cannot make invalid gradients or acquisition parameters eligible.
+Plans are local to the open panel scan; rescan resets edits. Run one selected
+acquisition at a time and confirm patient/session association before each run.
 The picker is restricted to prepared outputs attributed to the current
 selection by the existing completion history or source matching. If that
 association is unavailable, prepare the selected acquisition again. Always

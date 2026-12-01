@@ -3578,3 +3578,14 @@
 
 /* Four processing cards, including optional DWI. */
 .processGrid { grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); }
+
+/* DWI evidence review: local, paginated, no image data loaded. */
+.dwiPanelHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.dwiSummary { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:12px; margin:14px 0; }
+.dwiSummary > div { border:1px solid rgba(128,128,128,.25); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:4px; }
+.dwiSummary strong { font-size:1.5rem; }
+.dwiSummary span { font-size:.8rem; }
+.dwiFilename { overflow-wrap:anywhere; max-width:290px; }
+.dwiSelectedRow { outline:1px solid rgba(66,133,244,.65); outline-offset:-1px; }
+.dwiConfiguration { display:grid; gap:12px; border:1px solid rgba(128,128,128,.25); border-radius:10px; padding:16px; margin:16px 0; }
+.dwiConfiguration h4 { margin:0; }
