@@ -42,23 +42,54 @@ from ImagingPipeline.resource_manager import (
 )
 from MetadataPipeline.ingestion.sql_sources import list_source_tables, read_source_table
 
-def _imaging_serialized(*, idle=False, starting=False):
-    """Serialize source mutations and stage starts across bridge threads."""
+def _imaging_serialized(*, idle=False, starting=False, refresh=False):
+    """Protect imaging state without treating normal bridge contention as an error.
+
+    Full refreshes may inspect the filesystem and reconcile stage state, so they
+    still need the lock. If unavailable, return only the lightweight status;
+    the frontend will retry the full refresh later. User commands wait briefly
+    for a refresh to finish, but never queue indefinitely behind another job.
+    """
     def decorate(method):
         @wraps(method)
         def wrapped(self, *args, **kwargs):
-            if not self._imaging_command_lock.acquire(blocking=False):
-                raise RuntimeError("Another imaging request is being prepared. Try again when it finishes.")
+            lock = self._imaging_command_lock
+
+            def deferred_refresh():
+                return {**self.imaging_get_status(), "refresh_deferred": True}
+
+            def conflict(message):
+                return {
+                    **self.imaging_get_status(),
+                    "ok": False, "request_conflict": True,
+                    "message": message, "problems": [message],
+                }
+
+            # Fast path: do not run expensive full scans during processing.
+            # Reentrant calls from source mutations are allowed when idle.
+            if refresh and (self._imaging_starting or self.imaging_process is not None):
+                return deferred_refresh()
+            acquired = lock.acquire(blocking=False) if refresh else lock.acquire(timeout=0.5)
+            if not acquired:
+                if refresh:
+                    return deferred_refresh()
+                return conflict(
+                    "Imaging is busy handling another request. Try again after it finishes."
+                )
+
+            previous_starting = self._imaging_starting
             try:
+                if refresh and (previous_starting or self.imaging_process is not None):
+                    return deferred_refresh()
                 if idle and self.imaging_process is not None:
-                    raise RuntimeError("Wait for the current imaging operation to finish or stop it first.")
+                    return conflict("Wait for the current imaging operation to finish or stop it first.")
                 if starting:
                     self._imaging_starting = True
                 return method(self, *args, **kwargs)
             finally:
                 if starting:
-                    self._imaging_starting = False
-                self._imaging_command_lock.release()
+                    self._imaging_starting = previous_starting
+                lock.release()
         # PyWebView inspects callable argument names to expose bridge methods.
         wrapped.__signature__ = inspect.signature(method)
         return wrapped
@@ -4118,7 +4149,7 @@ class CoCANoTAPI:
             "logs": list(self.imaging_logs[-1000:]),
         }
 
-    @_imaging_serialized()
+    @_imaging_serialized(refresh=True)
     def imaging_get_state(self) -> dict[str, Any]:
         try:
             settings = load_settings_dict()
@@ -10225,7 +10256,9 @@ class CoCANoTAPI:
             }
 
         if self.imaging_process is not None and not self._process_running(self.imaging_process):
-            raise RuntimeError("Imaging is finishing verification; wait for the current step to settle.")
+            message = "Imaging is finishing verification. Wait for the current step to settle."
+            return {**self.imaging_get_status(), "ok": False, "request_conflict": True,
+                    "message": message, "problems": [message]}
         self.imaging_stage_state[operation] = "stopped"
         self._stop_process("imaging")
         if operation == "dwi":

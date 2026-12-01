@@ -28,6 +28,17 @@ function api() {
   return window.pywebview?.api ?? null;
 }
 
+// Expected contention is returned as a normal bridge response, not a
+// Python exception. Do not confuse it with a successfully started operation.
+function checkImagingRequest(result) {
+  if (result?.request_conflict) {
+    const error = new Error(result.message || "Imaging is busy. Try again shortly.");
+    error.imagingConflict = true;
+    throw error;
+  }
+  return result;
+}
+
 export default function ImagingDashboard({
   siteId,
   initialView = "home",
@@ -54,6 +65,7 @@ export default function ImagingDashboard({
   const [selecting, setSelecting] = useState(false);
   const selectingRef = useRef(false);
   const stateRequestRef = useRef(false);
+  const commandPendingRef = useRef(false);
   const fullRefreshRef = useRef(true);
   const wasImagingRunningRef = useRef(false);
   const mutationGenerationRef = useRef(0);
@@ -130,7 +142,7 @@ export default function ImagingDashboard({
 
   async function loadState() {
     const bridge = api();
-    if (!bridge?.imaging_get_state || stateRequestRef.current || selectingRef.current) return;
+    if (!bridge?.imaging_get_state || stateRequestRef.current || selectingRef.current || commandPendingRef.current) return;
     stateRequestRef.current = true;
     const generation = mutationGenerationRef.current;
 
@@ -141,8 +153,13 @@ export default function ImagingDashboard({
       if (finished) fullRefreshRef.current = true;
       const full = !status || (fullRefreshRef.current && !running);
       const state = full ? await bridge.imaging_get_state() : status;
-      if (selectingRef.current || generation !== mutationGenerationRef.current) return;
-      wasImagingRunningRef.current = running;
+      if (selectingRef.current || commandPendingRef.current || generation !== mutationGenerationRef.current) return;
+      wasImagingRunningRef.current = state?.process_running === true;
+      if (state?.refresh_deferred) {
+        fullRefreshRef.current = true;
+        applyState(state);
+        return;
+      }
       if (full) fullRefreshRef.current = false;
       applyState(state);
 
@@ -298,12 +315,12 @@ export default function ImagingDashboard({
       return;
     }
 
-    if (busy || selectingRef.current) return;
+    if (busy || selectingRef.current || commandPendingRef.current) return;
     selectingRef.current = true;
     mutationGenerationRef.current += 1;
     setSelecting(true);
     try {
-      const state = await fn();
+      const state = checkImagingRequest(await fn());
       applyState(state);
     } catch (error) {
       alert(String(error));
@@ -318,13 +335,13 @@ export default function ImagingDashboard({
     const bridge = api();
     if (!bridge?.imaging_remove_sources) return;
 
-    if (busy || selectingRef.current) return;
+    if (busy || selectingRef.current || commandPendingRef.current) return;
     selectingRef.current = true;
     mutationGenerationRef.current += 1;
     setSelecting(true);
     const selected = kind === "dicom" ? selectedDicom : selectedNifti;
     try {
-      const state = await bridge.imaging_remove_sources(kind, selected);
+      const state = checkImagingRequest(await bridge.imaging_remove_sources(kind, selected));
       if (kind === "dicom") setSelectedDicom([]);
       else setSelectedNifti([]);
       applyState(state);
@@ -339,54 +356,65 @@ export default function ImagingDashboard({
 
   async function browseOutput(kind) {
     const bridge = api();
-    if (!bridge?.choose_folder) return;
-
-    const selected = await bridge.choose_folder();
-    if (!selected) return;
-
-    const nextDerivativesDir = kind === "derivatives" ? selected : derivativesDir;
-    const nextBidsOutputDir = kind === "bids" ? selected : bidsOutputDir;
-
-    outputSettingsDirtyRef.current = true;
-    setDerivativesDir(nextDerivativesDir);
-    setBidsOutputDir(nextBidsOutputDir);
-
-    if (
-      bridge.imaging_save_settings &&
-      nextDerivativesDir.trim() &&
-      nextBidsOutputDir.trim()
-    ) {
-      try {
-        const state = await bridge.imaging_save_settings({
+    if (!bridge?.choose_folder || busy || selectingRef.current || commandPendingRef.current) return;
+    selectingRef.current = true;
+    mutationGenerationRef.current += 1;
+    setSelecting(true);
+    try {
+      const selected = await bridge.choose_folder();
+      if (!selected) return;
+      const nextDerivativesDir = kind === "derivatives" ? selected : derivativesDir;
+      const nextBidsOutputDir = kind === "bids" ? selected : bidsOutputDir;
+      outputSettingsDirtyRef.current = true;
+      setDerivativesDir(nextDerivativesDir);
+      setBidsOutputDir(nextBidsOutputDir);
+      if (bridge.imaging_save_settings && nextDerivativesDir.trim() && nextBidsOutputDir.trim()) {
+        const state = checkImagingRequest(await bridge.imaging_save_settings({
           dicom_input_dirs: dicomSources,
           nifti_input_dirs: niftiSources,
           derivatives_dir: nextDerivativesDir,
           bids_output_dir: nextBidsOutputDir,
-        });
+        }));
         outputSettingsDirtyRef.current = false;
         applyState(state);
-      } catch (error) {
-        appendLog(String(error));
       }
+    } catch (error) {
+      appendLog(String(error));
+      alert(String(error.message || error));
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+      fullRefreshRef.current = true;
     }
   }
 
   async function saveSettings(showConfirmation = true) {
     const bridge = api();
-    if (!bridge?.imaging_save_settings) return null;
+    if (!bridge?.imaging_save_settings || busy || selectingRef.current || commandPendingRef.current) return null;
     if (!derivativesDir.trim() || !bidsOutputDir.trim()) return null;
-
-    const state = await bridge.imaging_save_settings({
-      dicom_input_dirs: dicomSources,
-      nifti_input_dirs: niftiSources,
-      derivatives_dir: derivativesDir,
-      bids_output_dir: bidsOutputDir,
-    });
-
-    outputSettingsDirtyRef.current = false;
-    applyState(state);
-    if (showConfirmation) alert("Imaging folder settings were saved successfully.");
-    return state;
+    selectingRef.current = true;
+    mutationGenerationRef.current += 1;
+    setSelecting(true);
+    try {
+      const state = checkImagingRequest(await bridge.imaging_save_settings({
+        dicom_input_dirs: dicomSources,
+        nifti_input_dirs: niftiSources,
+        derivatives_dir: derivativesDir,
+        bids_output_dir: bidsOutputDir,
+      }));
+      outputSettingsDirtyRef.current = false;
+      applyState(state);
+      if (showConfirmation) alert("Imaging folder settings were saved successfully.");
+      return state;
+    } catch (error) {
+      appendLog(String(error));
+      alert(String(error.message || error));
+      return null;
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+      fullRefreshRef.current = true;
+    }
   }
 
   async function loadBidsState() {
@@ -460,6 +488,9 @@ export default function ImagingDashboard({
   }
 
   async function openDwiPanel() {
+    if (busy || selectingRef.current || commandPendingRef.current) return;
+    commandPendingRef.current = true;
+    mutationGenerationRef.current += 1;
     setDwiPanel(true);
     setDwiLoading(true);
     setDwiError("");
@@ -471,13 +502,15 @@ export default function ImagingDashboard({
     try {
       const bridge = api();
       if (!bridge?.imaging_dwi_candidates) throw new Error("DWI correction is unavailable in this build.");
-      const result = await bridge.imaging_dwi_candidates();
+      const result = checkImagingRequest(await bridge.imaging_dwi_candidates());
       setDwiCandidates(result);
       setDwiMode("topup_eddy");
     } catch (error) {
       setDwiError(String(error?.message || error));
     } finally {
       setDwiLoading(false);
+      commandPendingRef.current = false;
+      fullRefreshRef.current = true;
     }
   }
 
@@ -489,6 +522,9 @@ export default function ImagingDashboard({
       return;
     }
 
+    if (busy || selectingRef.current || commandPendingRef.current) return;
+    commandPendingRef.current = true;
+    mutationGenerationRef.current += 1;
     const trackedOperation = [
       "prepare",
       "scrub",
@@ -519,7 +555,7 @@ export default function ImagingDashboard({
       setBusy(operation !== "review");
       setStatus(`Starting: ${operation}`);
 
-      const result = await bridge.imaging_run_operation({
+      const result = checkImagingRequest(await bridge.imaging_run_operation({
         operation,
         dicom_input_dirs: dicomSources,
         nifti_input_dirs: niftiSources,
@@ -532,7 +568,7 @@ export default function ImagingDashboard({
         dwi_confirm_pair: dwiConfirmPair,
         dwi_confirm_reverse_b0: dwiConfirmReverseB0,
         dwi_deface_corrected: dwiDefaceCorrected,
-      });
+      }));
 
       if (result?.log) {
         appendLog(result.log);
@@ -578,7 +614,7 @@ export default function ImagingDashboard({
         setView("metadata");
       }
     } catch (error) {
-      if (trackedOperation) {
+      if (trackedOperation && !error.imagingConflict) {
         setProcessStages(current => ({
           ...current,
           [stageKey]: "failed",
@@ -587,15 +623,19 @@ export default function ImagingDashboard({
 
       setBusy(false);
       setActiveOperation("");
-      setStatus(`Failed: ${operation}`);
+      setStatus(error.imagingConflict ? "Imaging request deferred — try again" : `Failed: ${operation}`);
       appendLog(String(error));
       alert(String(error));
 
-      const state = await bridge.imaging_get_state?.();
-
-      if (state) {
-        applyState(state);
+      try {
+        const state = await bridge.imaging_get_status?.();
+        if (state) applyState(state);
+      } catch (refreshError) {
+        appendLog(String(refreshError));
       }
+    } finally {
+      commandPendingRef.current = false;
+      fullRefreshRef.current = true;
     }
   }
 
@@ -606,8 +646,14 @@ export default function ImagingDashboard({
       return;
     }
 
+    if (commandPendingRef.current || selectingRef.current) {
+      alert("Imaging is still preparing the current request. Try stopping again when it is running.");
+      return;
+    }
+    commandPendingRef.current = true;
+    mutationGenerationRef.current += 1;
     try {
-      const result = await bridge.imaging_stop_operation();
+      const result = checkImagingRequest(await bridge.imaging_stop_operation());
 
       if (result?.cleanup_message) {
         appendLog(result.cleanup_message);
@@ -631,7 +677,10 @@ export default function ImagingDashboard({
       }
     } catch (error) {
       appendLog(String(error));
-      alert(String(error));
+      alert(String(error.message || error));
+    } finally {
+      commandPendingRef.current = false;
+      fullRefreshRef.current = true;
     }
   }
 
