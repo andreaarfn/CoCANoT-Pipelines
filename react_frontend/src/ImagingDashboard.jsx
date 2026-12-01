@@ -947,22 +947,6 @@ export default function ImagingDashboard({
         open={openSection === 3}
         onToggle={() => setOpenSection(3)}
       >
-        {awareness.source === "manifest" &&
-          [processStages.prepare, processStages.scrub, processStages.deface].some(
-            stage => stage === "complete"
-          ) && (
-            <div className={styles.awarenessNotice}>
-              <Database size={18} strokeWidth={1.8} />
-              <div>
-                <strong>Existing processing verified</strong>
-                <span>
-                  {awareness.note ||
-                    "CoCANoT verified the existing derivative outputs for the current imaging selection."}
-                </span>
-              </div>
-            </div>
-          )}
-
         {awareness.source === "detected" && (
           <div className={styles.awarenessNotice}>
             <Database size={18} strokeWidth={1.8} />
