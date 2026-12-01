@@ -524,28 +524,34 @@ def main() -> None:
 
     results: list[dict[str, Any]] = []
 
-    # Identify repeated scrubbed inputs regardless of which staging folder
-    # contains them. Include outputs made by earlier runs when their original
-    # source remains available, and use hashes stored by newer runs.
-    completed_hashes: dict[str, Path] = {}
+    # Index completed outputs across workspaces in the same derivatives folder.
+    # A stored digest is only a lookup hint; validate against the actual
+    # current scrubbed input before reusing any candidate.
+    completed_hashes: dict[str, list[Path]] = {}
     if not args.overwrite:
-        for prior_json in output_dir.rglob("*_defaced.json"):
-            try:
-                prior_metadata = json.loads(prior_json.read_text(encoding="utf-8"))
-                if not isinstance(prior_metadata, dict):
+        roots = [output_dir]
+        if output_dir.name == "scrubbed_defaced":
+            session = output_dir.parent
+            if session.parent.name == "dicom_series_sessions":
+                derivatives = session.parent.parent
+            else:
+                derivatives = session
+            roots.append(derivatives / "scrubbed_defaced")
+            roots.extend(sorted((derivatives / "dicom_series_sessions").glob("*/scrubbed_defaced")))
+        for root in dict.fromkeys(roots):
+            for prior_json in root.rglob("*_defaced.json"):
+                try:
+                    prior_metadata = json.loads(prior_json.read_text(encoding="utf-8"))
+                    if not isinstance(prior_metadata, dict):
+                        continue
+                    prior_hash = prior_metadata.get("SourceSHA256")
+                    prior_output = prior_json.with_name(prior_json.name[:-5] + ".nii.gz")
+                    if (isinstance(prior_hash, str) and prior_hash
+                            and prior_metadata.get("Defaced") is True
+                            and prior_output.is_file()):
+                        completed_hashes.setdefault(prior_hash, []).append(prior_output)
+                except (OSError, ValueError, RuntimeError):
                     continue
-                prior_output = prior_json.with_name(prior_json.name[:-5] + ".nii.gz")
-                if not prior_output.is_file() or prior_output.stat().st_size == 0:
-                    continue
-                prior_hash = str(prior_metadata.get("SourceSHA256") or "")
-                source_name = prior_metadata.get("SourceFile")
-                if isinstance(source_name, str):
-                    source_candidate = (input_dir / source_name).resolve()
-                    if (source_candidate.is_relative_to(input_dir) and source_candidate.is_file()
-                            and verified_existing_output(source_candidate, prior_output)):
-                        completed_hashes[sha256_file(source_candidate)] = prior_output
-            except (OSError, ValueError, RuntimeError, json.JSONDecodeError):
-                continue
 
     for nifti_path in nifti_files:
         relative_path = nifti_path.relative_to(input_dir)
@@ -572,7 +578,7 @@ def main() -> None:
 
         source_hash = sha256_file(nifti_path) if not args.overwrite else ""
         if not args.overwrite and verified_existing_output(nifti_path, output_nifti):
-            completed_hashes[source_hash] = output_nifti
+            completed_hashes.setdefault(source_hash, []).append(output_nifti)
             print("Skipping: matching defaced output already exists and passed validation.")
             results.append(
                 {
@@ -584,18 +590,37 @@ def main() -> None:
             )
             continue
 
-        if not args.overwrite and source_hash in completed_hashes:
-            print(
-                "Skipping duplicate scrubbed input: identical source already defaced at "
-                f"{completed_hashes[source_hash]}"
-            )
-            results.append({
-                "input": str(relative_path),
-                "size": input_size_text,
-                "status": "skipped",
-                "elapsed": None,
-            })
-            continue
+        if not args.overwrite and not output_nifti.exists():
+            prior = next((candidate for candidate in completed_hashes.get(source_hash, [])
+                          if candidate != output_nifti
+                          and verified_existing_output(nifti_path, candidate)), None)
+            if prior is not None:
+                try:
+                    # Materialize the verified result in the active workspace
+                    # so downstream review can find it without another session.
+                    with tempfile.TemporaryDirectory(prefix=".reuse-", dir=output_subdir) as tmp:
+                        staged_nifti = Path(tmp) / output_nifti.name
+                        staged_json = Path(tmp) / output_json.name
+                        shutil.copyfile(prior, staged_nifti)
+                        message = copy_and_update_json(
+                            input_json, staged_json, nifti_path, input_dir, source_hash
+                        )
+                        if not staged_json.is_file():
+                            raise RuntimeError(message)
+                        metadata = json.loads(staged_json.read_text(encoding="utf-8"))
+                        metadata["DefacedSHA256"] = sha256_file(staged_nifti)
+                        staged_json.write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\\n", encoding="utf-8")
+                        if not verified_existing_output(nifti_path, staged_nifti):
+                            raise RuntimeError("Reused output failed validation.")
+                        staged_json.replace(output_json)
+                        staged_nifti.replace(output_nifti)
+                    completed_hashes.setdefault(source_hash, []).append(output_nifti)
+                    print("Skipping PyDeface: verified existing output reused from", prior)
+                    results.append({"input": str(relative_path), "size": input_size_text,
+                                    "status": "skipped", "elapsed": None})
+                    continue
+                except (OSError, ValueError, RuntimeError) as exc:
+                    print(f"Could not reuse verified output; will process normally: {exc}")
 
         if output_nifti.exists() and not args.overwrite:
             print("Existing defaced output failed validation; refusing to overwrite it automatically.")
@@ -687,7 +712,7 @@ def main() -> None:
             staged_json.replace(output_json)
             staged_nifti.replace(output_nifti)
             if not args.overwrite:
-                completed_hashes[source_hash] = output_nifti
+                completed_hashes.setdefault(source_hash, []).append(output_nifti)
             append_json_log(log_path, json_message)
             print(f"Done. Processing time: {format_seconds(elapsed)}")
             results.append(
