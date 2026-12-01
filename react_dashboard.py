@@ -4092,11 +4092,11 @@ class CoCANoTAPI:
                 path = (root / str(value)).resolve()
                 if path.is_relative_to(root) and _is_nifti(path):
                     prepared.append(path)
-        if not prepared:
-            if self.nifti_input_paths and not self.dicom_input_paths:
-                prepared = self._matched_selected_nifti_derivatives(stages["converted"])
-            elif self.dicom_input_paths and not self.nifti_input_paths:
-                prepared = self._matched_selected_dicom_derivatives(stages)
+        if self.dicom_input_paths:
+            # This workspace is selection-specific; do not use legacy matches.
+            prepared = self._all_nifti_files(stages["converted"]) if self._verify_prepare_outputs(stages) else []
+        elif not prepared and self.nifti_input_paths:
+            prepared = self._matched_selected_nifti_derivatives(stages["converted"])
         result = []
         for path in dict.fromkeys(p.resolve() for p in prepared):
             if not path.is_relative_to(root) or not _is_nifti(path):
@@ -4425,11 +4425,14 @@ class CoCANoTAPI:
 
         return config
 
-    @staticmethod
     def _imaging_stage_paths(
-        config,
+        self, config,
     ) -> dict[str, Path]:
         derivatives = config.imaging.derivatives_dir
+        if self.dicom_input_paths:
+            # A new layout prevents legacy folder fragments or unrelated
+            # outputs from entering scrubbing, defacing and review.
+            derivatives = derivatives / "dicom_series_sessions" / self._imaging_selection_signature()
 
         return {
             "converted": derivatives / "converted_nifti",
@@ -4556,6 +4559,8 @@ class CoCANoTAPI:
         return payload if isinstance(payload, dict) else {}
 
     def _imaging_completion_history_path(self, config) -> Path:
+        if self.dicom_input_paths:
+            return self._imaging_stage_paths(config)["pipeline_state"].parent / "imaging_selection_history.json"
         return config.imaging.derivatives_dir / "imaging_selection_history.json"
 
     def _read_imaging_completion_history(self, config) -> dict[str, Any]:
@@ -4580,6 +4585,21 @@ class CoCANoTAPI:
         for key in ("prepare", "scrub", "deface"):
             if self.imaging_stage_state.get(key) == "complete":
                 recorded[key] = "complete"
+        # In an isolated DICOM workspace every prepared image is scoped to
+        # the exact selected sources, including separately uploaded NIfTIs.
+        if self.dicom_input_paths:
+            if not self._verify_prepare_outputs(stages):
+                return
+            history[signature] = {
+                "sources": self._imaging_selection_fingerprint(),
+                "stages": recorded,
+                "prepared_files": [str(path.relative_to(stages["converted"]))
+                                   for path in self._all_nifti_files(stages["converted"])],
+            }
+            path = self._imaging_completion_history_path(config)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
+            return
         # Record actual derivative paths when possible. Also preserve
         # previously recorded paths, because selecting fewer sources
         # should not overwrite their records.
@@ -5246,6 +5266,9 @@ class CoCANoTAPI:
         self,
         stages: dict[str, Path],
     ) -> bool:
+        if self.dicom_input_paths:
+            from ImagingPipeline.scripts.dicom_series import verified_selection
+            return bool(verified_selection(stages["converted"]))
         expected = self._expected_prepared_nifti_paths(
             stages["converted"]
         )
@@ -5401,6 +5424,28 @@ class CoCANoTAPI:
                 return saved
             return "not_started"
 
+        if self.dicom_input_paths:
+            # Never promote a partially converted legacy folder or failed
+            # series from mere file existence. Use the new complete receipt
+            # and the exact workspace's saved stage states.
+            prepared = bool(same_context and saved_stages.get("prepare") == "complete"
+                            and self._verify_prepare_outputs(stages))
+            scrubbed = bool(prepared and saved_stages.get("scrub") == "complete"
+                            and self._verify_scrub_outputs(stages))
+            defaced = bool(scrubbed and saved_stages.get("deface") == "complete"
+                           and self._verify_deface_outputs(stages))
+            self.imaging_stage_state = {
+                "prepare": "complete" if prepared else unresolved_state("prepare") if same_context else "not_started",
+                "scrub": "complete" if scrubbed else "not_started",
+                "deface": "complete" if defaced else "not_started",
+                "review": "not_started", "metadata_bids": "not_started",
+            }
+            if defaced:
+                self._refresh_imaging_review_stage()
+                if self.imaging_stage_state.get("review") == "complete" and self._verify_bids_complete(config):
+                    self.imaging_stage_state["metadata_bids"] = "complete"
+            return {"source": "manifest" if prepared else "new",
+                    "note": "Series-aware workspace; earlier folder-based derivatives are preserved separately."}
         restored_history = self._restore_imaging_completion_history(config, stages)
         if restored_history is not None:
             prepare_complete, scrub_complete, deface_complete = restored_history
@@ -8821,12 +8866,18 @@ class CoCANoTAPI:
         if self._dwi_context is not None and self._dwi_context != self._dwi_selection_context(config):
             self._reset_dwi_session()
 
+        if self.dicom_input_paths and operation != "prepare":
+            self._sync_imaging_stage_state_from_disk(config)
+
         if operation == "prepare":
             self._reset_dwi_session()
             if not overwrite:
                 try:
-                    if self.dicom_input_paths and not self.nifti_input_paths:
-                        already_prepared = self._verify_selected_dicom_stages(stages)[0]
+                    if self.dicom_input_paths:
+                        saved = self._load_imaging_pipeline_state(stages["pipeline_state"])
+                        already_prepared = (saved.get("selection_signature") == self._imaging_selection_signature()
+                                            and saved.get("stages", {}).get("prepare") == "complete"
+                                            and self._verify_prepare_outputs(stages))
                     elif self.nifti_input_paths and not self.dicom_input_paths:
                         already_prepared = self._verify_selected_nifti_stages(stages)[0]
                     else:
@@ -9294,74 +9345,13 @@ class CoCANoTAPI:
                 f"DICOM converter not found: {IMAGING_DICOM_CONVERTER}"
             )
 
-        dicom_dirs: list[Path] = []
-        dicom_files: list[Path] = []
-
-        for source_text in dicom_sources:
-            source = Path(source_text).expanduser()
-
-            if source.is_file():
-                dicom_files.append(source)
-            elif source.is_dir():
-                dicom_dirs.append(source)
-            else:
-                raise ValueError(
-                    f"DICOM source does not exist: {source}"
-                )
-
-        if dicom_files:
-            staged_dir = (
-                config.imaging.derivatives_dir
-                / "selected_dicom_files"
-            )
-
-            if staged_dir.exists() and overwrite:
-                shutil.rmtree(staged_dir)
-
-            staged_dir.mkdir(
-                parents=True,
-                exist_ok=True,
-            )
-
-            for index, source in enumerate(
-                dicom_files,
-                start=1,
-            ):
-                destination = (
-                    staged_dir
-                    / f"{index:05d}_{source.name}"
-                )
-
-                if destination.exists() and not overwrite:
-                    continue
-
-                require_disk(staged_dir, source.stat().st_size)
-                shutil.copy2(source, destination)
-
-            dicom_dirs.append(staged_dir)
-
-        command = [
-            sys.executable,
-            "-u",
-            str(IMAGING_DICOM_CONVERTER),
-        ]
-
-        for input_dir in dicom_dirs:
-            command.extend(
-                [
-                    "--input-dir",
-                    str(input_dir),
-                ]
-            )
-        if not overwrite:
-            skipped_dicom = self._completed_dicom_series_for_prepare(config, stages)
-            for series_dir in sorted(skipped_dicom):
-                command.extend(["--skip-dicom-dir", str(series_dir)])
-            if skipped_dicom:
-                self._imaging_log(
-                    f"Skipping {len(skipped_dicom)} previously prepared DICOM series; "
-                    "converting only series not already verified."
-                )
+        # Pass explicit files and folders directly to the series scanner.
+        # The old selected_dicom_files cache could contain stale instances.
+        dicom_dirs = [Path(value).expanduser() for value in dicom_sources]
+        command = [sys.executable, "-u", str(IMAGING_DICOM_CONVERTER)]
+        for source in dicom_dirs:
+            command.extend(["--input-dir", str(source)])
+        self._imaging_log(f"Series-aware conversion workspace: {stages['converted']}")
 
         command.extend(
             [
@@ -9557,6 +9547,8 @@ class CoCANoTAPI:
         items: list[dict[str, Any]] = []
 
         if not prepared_dir.exists():
+            return items, state_path
+        if self.dicom_input_paths and not self._verify_prepare_outputs(stages):
             return items, state_path
 
         for prepared_path in sorted(path for path in prepared_dir.rglob("*") if _is_nifti(path)):

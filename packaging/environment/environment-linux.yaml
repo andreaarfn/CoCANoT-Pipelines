@@ -17,4 +17,5 @@ dependencies:
   - fslpy
   - flask
   - psutil
+  - pydicom
   - pip

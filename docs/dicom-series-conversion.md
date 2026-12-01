@@ -1,0 +1,33 @@
+# Step 3A: series-aware DICOM preparation
+
+Storage folders are not necessarily acquisitions. The converter reads
+Study/Series/SOP Instance UIDs with pydicom, without pixel decoding, across all
+explicitly selected files and folders. Identical duplicate SOP instances are
+deduplicated; conflicting duplicates or unreadable image headers block conversion.
+Every UID group is submitted intact to dcm2niix in a private temporary staging
+directory, using hard links when supported or copies otherwise. No source is modified.
+One series is converted at a time, with existing thread limits, disk reserve and
+a provisional decoded-pixel-based RAM estimate. Complete series may need more RAM
+than a fragment; no unsafe automatic splitting is attempted.
+
+The converter publishes a series only after successful exit, checks for severe
+slice-order/missing-image warnings and validates output headers, JSON and any
+gradient pairs. Individual series receipts support retries without overwrite.
+These checks are not a full acquisition completeness or numerical QA guarantee.
+Classic Siemens XA exports may still need enhanced DICOM from the scanner.
+
+DICOM-containing selections now use a separate
+derivatives/dicom_series_sessions/<selection-fingerprint>/ workspace with
+converted_nifti, scrubbed_header, scrubbed_defaced and review state. Previously
+converted folder-based outputs are not migrated, removed or reused. The exact
+same selection can resume verified series; changed selections use new workspaces.
+NIfTI-only selections retain their previous layout. A mixed selection stages
+its selected NIfTI inputs into the new workspace. Existing BIDS output folders
+are unchanged. Check available disk space before reprocessing a large selection.
+Old derivatives may still exist and should not be treated as valid conversions.
+
+Install pydicom in the development runtime. Installer environments include the
+new pure-Python dependency. No TOPUP/EDDY requirements change. Verify with
+representative DICOM datasets, including enhanced and classic multi-volume
+images, before production use. The source log alone cannot establish the
+expected diffusion volume count or whether all source instances are present.

@@ -297,77 +297,18 @@ def main() -> None:
     print("Converted NIfTI output folder:", output_dir)
     print("Filename pattern:", args.filename_pattern)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    jobs: list[tuple[int, Path, Path]] = []
-
-    for source_index, input_dir in enumerate(input_dirs, start=1):
-        if not input_dir.exists():
-            raise SystemExit(
-                f"Configured imaging input directory does not exist:\n{input_dir}"
-            )
-        if not input_dir.is_dir():
-            raise SystemExit(
-                f"Configured imaging input path is not a directory:\n{input_dir}"
-            )
-
-        dicom_dirs = find_dirs_with_dicom_files(input_dir)
-        print(
-            f"Found {len(dicom_dirs)} DICOM-containing folder(s) under {input_dir}"
-        )
-        for dicom_dir in dicom_dirs:
-            jobs.append((source_index, input_dir, dicom_dir))
-
-    if not jobs:
-        raise SystemExit(
-            "No .dcm, .ima, or extensionless DICOM files were found in the "
-            "configured imaging input directories."
-        )
-
-    skip_dirs = {p.expanduser().resolve() for p in args.skip_dicom_dir}
-    skipped = 0
-    processed = 0
-    failed = 0
-    multiple_sources = len(input_dirs) > 1
-
-    for source_index, input_root, dicom_dir in jobs:
-        if dicom_dir.resolve() in skip_dirs and not args.overwrite:
-            skipped += 1
-            print("Skipping previously prepared DICOM series:", dicom_dir)
-            continue
-        out_subdir = build_output_subdir(
-            output_dir=output_dir,
-            input_root=input_root,
-            dicom_dir=dicom_dir,
-            source_index=source_index,
-            multiple_sources=multiple_sources,
-        )
-        try:
-            check_dicom_group(dicom_dir, out_subdir)
-            status = run_dcm2niix(
-                dicom_dir=dicom_dir,
-                output_dir=out_subdir,
-                filename_pattern=args.filename_pattern,
-                overwrite=args.overwrite,
-                converter=converter,
-            )
-        except (OSError, RuntimeError, ValueError) as exc:
-            print(f"ERROR: {exc}", flush=True)
-            status = "failed"
-        if status == "processed":
-            processed += 1
-        elif status == "skipped":
-            skipped += 1
-        else:
-            failed += 1
-
-    print("\nDICOM to NIfTI conversion complete.")
-    print(f"Converted folders: {processed}")
-    print(f"Skipped completed folders: {skipped}")
-    print(f"Failed folders:    {failed}")
-    print("Output folder:", output_dir)
-
-    if failed:
-        raise SystemExit(1)
+    from ImagingPipeline.scripts.dicom_series import convert_selection
+    # Never use leaf-directory skip heuristics for UID-grouped acquisitions.
+    if args.skip_dicom_dir:
+        print("Ignoring legacy folder skip hints; verified series receipts determine resume.")
+    try:
+        status = convert_selection(input_dirs, output_dir, converter, args.filename_pattern, args.overwrite)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", flush=True)
+        status = 1
+    print("DICOM to NIfTI conversion complete. Output folder:", output_dir)
+    if status:
+        raise SystemExit(status)
 
 
 if __name__ == "__main__":
