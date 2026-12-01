@@ -50,6 +50,13 @@ export default function ImagingDashboard({
   const [niftiSources, setNiftiSources] = useState([]);
   const [rawDicom, setRawDicom] = useState([]);
   const [rawNifti, setRawNifti] = useState([]);
+  const [selectionUsage, setSelectionUsage] = useState(null);
+  const [selecting, setSelecting] = useState(false);
+  const selectingRef = useRef(false);
+  const stateRequestRef = useRef(false);
+  const fullRefreshRef = useRef(true);
+  const wasImagingRunningRef = useRef(false);
+  const mutationGenerationRef = useRef(0);
   const [selectedDicom, setSelectedDicom] = useState([]);
   const [selectedNifti, setSelectedNifti] = useState([]);
   const [derivativesDir, setDerivativesDir] = useState("");
@@ -98,21 +105,34 @@ export default function ImagingDashboard({
       return undefined;
     }
 
-    loadState();
-
-    const interval = window.setInterval(() => {
-      loadState();
-    }, 750);
-
-    return () => window.clearInterval(interval);
+    let disposed = false;
+    let timer;
+    fullRefreshRef.current = true;
+    async function poll() {
+      if (disposed) return;
+      await loadState();
+      if (!disposed) timer = window.setTimeout(poll, 1500);
+    }
+    poll();
+    return () => { disposed = true; window.clearTimeout(timer); };
   }, [view]);
 
   async function loadState() {
     const bridge = api();
-    if (!bridge?.imaging_get_state) return;
+    if (!bridge?.imaging_get_state || stateRequestRef.current || selectingRef.current) return;
+    stateRequestRef.current = true;
+    const generation = mutationGenerationRef.current;
 
     try {
-      const state = await bridge.imaging_get_state();
+      const status = bridge.imaging_get_status ? await bridge.imaging_get_status() : null;
+      const running = status?.process_running === true;
+      const finished = wasImagingRunningRef.current && !running;
+      if (finished) fullRefreshRef.current = true;
+      const full = !status || (fullRefreshRef.current && !running);
+      const state = full ? await bridge.imaging_get_state() : status;
+      if (selectingRef.current || generation !== mutationGenerationRef.current) return;
+      wasImagingRunningRef.current = running;
+      if (full) fullRefreshRef.current = false;
       applyState(state);
 
       const metadataBidsState =
@@ -149,14 +169,17 @@ export default function ImagingDashboard({
       }
     } catch (error) {
       appendLog(String(error));
+    } finally {
+      stateRequestRef.current = false;
     }
   }
 
   function applyState(state = {}) {
-    setDicomSources(state.dicom_input_dirs ?? []);
-    setNiftiSources(state.nifti_input_dirs ?? []);
-    setRawDicom(state.raw_dicom_files ?? []);
-    setRawNifti(state.raw_nifti_files ?? []);
+    if (Array.isArray(state.dicom_input_dirs)) setDicomSources(state.dicom_input_dirs);
+    if (Array.isArray(state.nifti_input_dirs)) setNiftiSources(state.nifti_input_dirs);
+    if (Array.isArray(state.raw_dicom_files)) setRawDicom(state.raw_dicom_files);
+    if (Array.isArray(state.raw_nifti_files)) setRawNifti(state.raw_nifti_files);
+    if (state.selection_usage) setSelectionUsage(state.selection_usage);
 
     if (!outputSettingsDirtyRef.current) {
       if (typeof state.derivatives_dir === "string") {
@@ -264,11 +287,19 @@ export default function ImagingDashboard({
       return;
     }
 
+    if (busy || selectingRef.current) return;
+    selectingRef.current = true;
+    mutationGenerationRef.current += 1;
+    setSelecting(true);
     try {
       const state = await fn();
       applyState(state);
     } catch (error) {
       alert(String(error));
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+      fullRefreshRef.current = true;
     }
   }
 
@@ -276,6 +307,10 @@ export default function ImagingDashboard({
     const bridge = api();
     if (!bridge?.imaging_remove_sources) return;
 
+    if (busy || selectingRef.current) return;
+    selectingRef.current = true;
+    mutationGenerationRef.current += 1;
+    setSelecting(true);
     const selected = kind === "dicom" ? selectedDicom : selectedNifti;
     try {
       const state = await bridge.imaging_remove_sources(kind, selected);
@@ -284,6 +319,10 @@ export default function ImagingDashboard({
       applyState(state);
     } catch (error) {
       alert(String(error));
+    } finally {
+      selectingRef.current = false;
+      setSelecting(false);
+      fullRefreshRef.current = true;
     }
   }
 
@@ -558,15 +597,18 @@ export default function ImagingDashboard({
   const dicomStudyCount = dicomSources.length;
   const niftiStudyCount = niftiSources.length;
   const selectedStudyCount = dicomStudyCount + niftiStudyCount;
+  const selectionBlocked = !!selectionUsage?.over_limit || !!selectionUsage?.error;
+  const gb = bytes => (Number(bytes || 0) / 1e9).toFixed(2);
 
   const workflowCompletion = useMemo(() => ({
-    1: selectedStudyCount > 0,
+    1: selectedStudyCount > 0 && !selectionBlocked,
     2: Boolean(derivativesDir.trim() && bidsOutputDir.trim()),
     3: ["prepare", "scrub", "deface"].every(key => processStages[key] === "complete"),
     4: processStages.review === "complete",
     5: processStages.metadata_bids === "complete",
   }), [
     selectedStudyCount,
+    selectionBlocked,
     derivativesDir,
     bidsOutputDir,
     processStages.prepare,
@@ -712,7 +754,7 @@ export default function ImagingDashboard({
             description="Select DICOM files or a directory containing DICOM studies."
             onChooseFiles={() => chooseSource("dicom", "files")}
             onChooseFolder={() => chooseSource("dicom", "folders")}
-            disabled={busy}
+            disabled={busy || selecting}
           />
 
           <UploadCard
@@ -720,10 +762,30 @@ export default function ImagingDashboard({
             description="Select NIfTI files or a directory containing NIfTI images."
             onChooseFiles={() => chooseSource("nifti", "files")}
             onChooseFolder={() => chooseSource("nifti", "folders")}
-            disabled={busy}
+            disabled={busy || selecting}
           />
         </div>
 
+        {selecting && <p role="status">Checking selected imaging data…</p>}
+        {selectionUsage && (
+          <div className={styles.awarenessNotice} role="status">
+            <Database size={18} />
+            <div style={{ flex: 1 }}>
+              <strong>{selectionUsage.error ? "Unable to check selection" :
+                `${gb(selectionUsage.total_bytes)} / ${gb(selectionUsage.limit_bytes)} GB selected`}</strong>
+              {!selectionUsage.error && <>
+                <progress aria-label="Combined imaging session size" style={{ width: "100%" }}
+                  max={selectionUsage.limit_bytes} value={Math.min(selectionUsage.total_bytes, selectionUsage.limit_bytes)} />
+                <span>DICOM: {gb(selectionUsage.dicom_bytes)} GB · NIfTI: {gb(selectionUsage.nifti_bytes)} GB</span>
+              </>}
+              {selectionUsage.error ? <span>{selectionUsage.error}. Remove inaccessible sources before continuing.</span> :
+                selectionBlocked ? <span>Session limit exceeded. Remove sources to continue; keep complete DICOM series together.</span> :
+                selectionUsage.total_bytes >= selectionUsage.warning_bytes ?
+                  <span>Large dataset selected. Images will be processed one at a time.</span> :
+                  <span>Combined limit applies to all selected files and folders.</span>}
+            </div>
+          </div>
+        )}
         <div className={styles.selectedSummary}>
           <div className={styles.summaryIcon}><Database size={24} strokeWidth={1.8} /></div>
           <div className={styles.summaryCopy}>
@@ -764,7 +826,7 @@ export default function ImagingDashboard({
           <div />
           <button
             className={styles.ctaButton}
-            disabled={selectedStudyCount === 0}
+            disabled={busy || selecting || selectionBlocked || selectedStudyCount === 0}
             onClick={() => setOpenSection(2)}
           >
             Continue to Output Folders <ArrowRight size={16} />
@@ -874,13 +936,14 @@ export default function ImagingDashboard({
           activeOperation={activeOperation}
         />
 
+        <p>Images are processed one at a time. CoCANoT checks available memory and disk space and limits supported processing threads automatically.</p>
         <div className={styles.processGrid}>
           <ProcessAction
             step="3A"
             title="Prepare NIfTI"
             description="Convert selected DICOM inputs and stage existing NIfTI files."
             state={processStages.prepare}
-            disabled={busy}
+            disabled={busy || selecting || selectionBlocked}
             onClick={() => runOperation("prepare")}
           />
 
@@ -889,7 +952,7 @@ export default function ImagingDashboard({
             title="Scrub Headers"
             description="Remove identifying values from staged NIfTI headers."
             state={processStages.scrub}
-            disabled={busy || processStages.prepare !== "complete"}
+            disabled={busy || selecting || selectionBlocked || processStages.prepare !== "complete"}
             onClick={() => runOperation("scrub")}
           />
 
@@ -898,7 +961,7 @@ export default function ImagingDashboard({
             title="Deface"
             description="Create defaced copies for imaging review."
             state={processStages.deface}
-            disabled={busy || processStages.scrub !== "complete"}
+            disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
           />
 
@@ -2372,9 +2435,19 @@ function SourcePanel({
 }
 
 function RawFileTable({ title, rows }) {
+  const [page, setPage] = useState(0);
+  const pageSize = 100;
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pages - 1);
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   return (
     <section className={styles.rawPanel}>
-      <h3>{title}</h3>
+      <h3>{title} ({rows.length})</h3>
+      {pages > 1 && <div>
+        <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+        <span> Page {currentPage + 1} of {pages} </span>
+        <button type="button" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</button>
+      </div>}
       <div className={styles.tableWrapper}>
         <table className={styles.table}>
           <thead>
@@ -2384,7 +2457,7 @@ function RawFileTable({ title, rows }) {
             {!rows.length ? (
               <tr><td colSpan="2" className={styles.empty}>No files found.</td></tr>
             ) : (
-              rows.map((row, index) => (
+              visibleRows.map((row, index) => (
                 <tr key={`${row.file_name}-${index}`}>
                   <td>{row.file_name}</td>
                   <td>{row.source_name}</td>
