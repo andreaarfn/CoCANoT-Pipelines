@@ -1175,14 +1175,27 @@ class CoCANoTAPI:
 
         # The Video summary uses the same MR Video validation as the editor.
         # Also check that the exported MP4 and sidecar remain synchronized.
-        _dictionary, _rules, validator = self._dictionary_context("Video")
+        if not rows:
+            return []
+        try:
+            _dictionary, _rules, validator = self._dictionary_context("Video")
+        except Exception:
+            validator = None
         results = []
         for row in rows:
-            metadata = json.loads(row["metadata_json"] or "{}")
-            video_path = Path(row["file_path"])
-            sidecar_path = video_path.with_suffix(".json")
             review_issues = []
             try:
+                metadata = json.loads(row["metadata_json"] or "{}")
+                if not isinstance(metadata, dict):
+                    raise ValueError("Expected a metadata object.")
+            except (ValueError, TypeError):
+                metadata = {}
+                review_issues.append("Stored Video metadata could not be read. The record has not been modified.")
+            video_path = Path(row["file_path"])
+            sidecar_path = video_path.with_suffix(".json")
+            try:
+                if validator is None:
+                    raise RuntimeError("MR Video dictionary rules are unavailable.")
                 validation = validator.validate_record("Video", metadata)
                 review_issues.extend(
                     f"{item['field_name']}: {item['message']}"
@@ -11862,6 +11875,8 @@ class CoCANoTAPI:
             "surgical": [],
             "imaging": [],
             "electrophysiology": [],
+            "video": [],
+            "load_warnings": [],
         }
 
         if not site_id or not patient_id:
@@ -11871,6 +11886,9 @@ class CoCANoTAPI:
             site_id,
             patient_id,
         )
+
+        rule_cache = {}
+        unavailable_rules = set()
 
         def canonicalize_records(
             table_name: str,
@@ -11898,25 +11916,28 @@ class CoCANoTAPI:
                     else ""
                 )
 
-                _dictionary, rules, _validator = (
-                    self._dictionary_context(
-                        table_name,
-                        dictionary_version,
+                key = (table_name, dictionary_version)
+                try:
+                    if key in unavailable_rules:
+                        raise RuntimeError("Dictionary rules unavailable.")
+                    if key not in rule_cache:
+                        try:
+                            _dictionary, rules, _validator = self._dictionary_context(*key)
+                            rule_cache[key] = rules
+                        except Exception:
+                            unavailable_rules.add(key)
+                            raise
+                    row["metadata"] = self._normalize_metadata_values(
+                        dict(row.get("metadata") or {}), rule_cache[key]
                     )
-                )
-
-                row["metadata"] = (
-                    self._normalize_metadata_values(
-                        dict(
-                            row.get(
-                                "metadata",
-                                {},
-                            )
-                            or {}
-                        ),
-                        rules,
+                except Exception:
+                    warning = (
+                        f"{table_name}: some records could not be normalized "
+                        "with their metadata dictionary. Stored values are shown; "
+                        "review validation rules before editing."
                     )
-                )
+                    if warning not in result["load_warnings"]:
+                        result["load_warnings"].append(warning)
 
                 normalized_records.append(
                     row
@@ -11961,7 +11982,14 @@ class CoCANoTAPI:
             ),
         )
 
-        result["video"] = self.video_get_patient_exports(patient_id)
+        try:
+            result["video"] = self.video_get_patient_exports(patient_id)
+        except Exception:
+            result["load_warnings"].append(
+                "Video records could not be loaded. Other patient records "
+                "are available. Refresh to retry the Video section."
+            )
+            result["unavailable_sections"] = ["Video"]
         return result
 
     def metadata_get_associated_data(

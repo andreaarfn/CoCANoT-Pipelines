@@ -279,6 +279,10 @@ export default function MetadataDashboard({
 
 
   const [summary, setSummary] = useState(null);
+  const [patientLoading, setPatientLoading] = useState(false);
+  const [patientLoadError, setPatientLoadError] = useState("");
+  const patientRequestRef = useRef(0);
+  const requestedPatientRef = useRef("");
 
 
 
@@ -397,7 +401,7 @@ export default function MetadataDashboard({
 
 
 
-        await loadPatient(preferred);
+        const loaded = await loadPatient(preferred);
 
 
 
@@ -405,7 +409,7 @@ export default function MetadataDashboard({
 
 
 
-          autoOpenClinical &&
+          loaded && autoOpenClinical &&
 
 
 
@@ -437,7 +441,7 @@ export default function MetadataDashboard({
 
 
 
-    initializePatients();
+    initializePatients().catch(error => setPatientLoadError(String(error?.message || error)));
 
 
 
@@ -469,7 +473,7 @@ export default function MetadataDashboard({
 
 
 
-    const ids = (rows ?? []).map(row => row.patient_id);
+    const ids = (rows ?? []).map(row => String(row.patient_id));
 
 
 
@@ -518,76 +522,47 @@ export default function MetadataDashboard({
 
 
   async function loadPatient(id) {
-
-
-
     const clean = String(id ?? "").trim();
-
-
-
+    const request = ++patientRequestRef.current;
+    requestedPatientRef.current = clean;
     setPatientId(clean);
-
-
-
+    setLoadedPatientId("");
+    setSummary(null);
+    setPatientLoadError("");
+    clearSelections();
     if (!clean) {
-
-
-
-      setLoadedPatientId("");
-
-
-
-      setSummary(null);
-
-
-
-      clearSelections();
-
-
-
-      return;
-
-
-
+      setPatientLoading(false);
+      return false;
     }
 
-
-
-    const siteId = await currentSiteId();
-
-
-
-    const result = await api()?.metadata_get_patient?.(
-
-
-
-      siteId,
-
-
-
-      clean
-
-
-
-    );
-
-
-
-    setLoadedPatientId(clean);
-
-
-
-    setSummary(result);
-
-
-
-    clearSelections();
-
-
-
+    setPatientLoading(true);
+    try {
+      const bridge = api();
+      if (!bridge?.metadata_get_patient) {
+        throw new Error("Patient data service is unavailable. Restart CoCANoT after rebuilding the application.");
+      }
+      const siteId = await currentSiteId();
+      if (!siteId) throw new Error("No active site. Sign in and try again.");
+      const result = await bridge.metadata_get_patient(siteId, clean);
+      if (!result || typeof result !== "object" || Array.isArray(result) ||
+          !result.patient_id || !["clinical", "surgical", "imaging", "electrophysiology"].every(
+            key => Array.isArray(result[key])
+          )) {
+        throw new Error("The patient data service did not return a valid patient summary.");
+      }
+      if (request !== patientRequestRef.current) return false;
+      setLoadedPatientId(String(result.patient_id));
+      setSummary(result);
+      return true;
+    } catch (error) {
+      if (request === patientRequestRef.current) {
+        setPatientLoadError(String(error?.message || error));
+      }
+      return false;
+    } finally {
+      if (request === patientRequestRef.current) setPatientLoading(false);
+    }
   }
-
-
 
   function clearSelections() {
 
@@ -3151,11 +3126,18 @@ export default function MetadataDashboard({
 
 
 
-          title="Refresh patient list"
+          title="Refresh patient list and selected patient"
 
 
 
-          onClick={loadPatients}
+          onClick={async () => {
+            try {
+              await loadPatients();
+              if (requestedPatientRef.current) await loadPatient(requestedPatientRef.current);
+            } catch (error) {
+              setPatientLoadError(String(error?.message || error));
+            }
+          }}
 
 
 
@@ -3175,11 +3157,27 @@ export default function MetadataDashboard({
 
 
 
-      {summary ? (
-
-
-
+      {patientLoading ? (
+        <div className={styles.emptyState} role="status">Loading patient records…</div>
+      ) : patientLoadError ? (
+        <div className={styles.emptyState} role="alert">
+          <strong>Unable to load patient records.</strong>
+          <p>{patientLoadError}</p>
+          <button type="button" className={styles.iconButton}
+            onClick={() => patientId ? loadPatient(patientId) : loadPatients().catch(error => setPatientLoadError(String(error?.message || error)))}>
+            <RefreshCw size={16} /> Retry
+          </button>
+        </div>
+      ) : summary ? (
         <div className={styles.recordSections}>
+          {summary.load_warnings?.length > 0 && (
+            <div className={styles.message} role="alert">
+              {summary.load_warnings.map(warning => <p key={warning}>{warning}</p>)}
+              <button type="button" className={styles.iconButton} onClick={() => loadPatient(patientId)}>
+                <RefreshCw size={16} /> Retry
+              </button>
+            </div>
+          )}
 
 
 
@@ -3204,7 +3202,7 @@ export default function MetadataDashboard({
 
 
 
-          ].map(tableName => (
+          ].filter(tableName => !summary.unavailable_sections?.includes(tableName)).map(tableName => (
 
 
 
@@ -3428,7 +3426,7 @@ export default function MetadataDashboard({
 
 
 
-          Select a patient to review their stored data.
+          {patientId ? "Patient records have not loaded. Use Refresh to try again." : "Select a patient to review their stored data."}
 
 
 
