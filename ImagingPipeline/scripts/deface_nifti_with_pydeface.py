@@ -609,7 +609,7 @@ def main() -> None:
                             raise RuntimeError(message)
                         metadata = json.loads(staged_json.read_text(encoding="utf-8"))
                         metadata["DefacedSHA256"] = sha256_file(staged_nifti)
-                        staged_json.write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\\n", encoding="utf-8")
+                        staged_json.write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
                         if not verified_existing_output(nifti_path, staged_nifti):
                             raise RuntimeError("Reused output failed validation.")
                         staged_json.replace(output_json)
