@@ -174,7 +174,7 @@ def windows_wsl_pydeface(command: list[str]) -> list[str]:
     wsl = shutil.which("wsl.exe") or shutil.which("wsl")
     if not wsl:
         raise RuntimeError(
-            "Step 3C requires WSL2, a Linux distribution, FSL, and PyDeface. "
+            "Step 3D requires WSL2, a Linux distribution, FSL, and PyDeface. "
             "WSL is unavailable. Install WSL2 and Ubuntu, then configure Linux "
             "FSL and PyDeface. Steps 3A and 3B do not require WSL."
         )
@@ -208,7 +208,7 @@ def windows_wsl_pydeface(command: list[str]) -> list[str]:
         ) from exc
     if probe.returncode:
         raise RuntimeError(
-            "Step 3C requires Linux PyDeface and FSL flirt in the default "
+            "Step 3D requires Linux PyDeface and FSL flirt in the default "
             "WSL distribution. Install them inside WSL (PyDeface in "
             "~/cocanot-pydeface or on PATH; FSL in ~/fsl or on PATH). "
             "No defacing was attempted. "

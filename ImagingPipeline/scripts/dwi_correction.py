@@ -242,7 +242,7 @@ def correct(a):
                 report = work / ("eddy_corrected" + suffix)
                 if report.is_file():
                     shutil.copy2(report, qc / report.name)
-            for name in ("acqparams.txt", "index.txt"):
+            for name in ("acqparams.txt", "index.txt", "brain_mask.nii.gz"):
                 shutil.copy2(work / name, qc / name)
             manifest = {"version": 1, "mode": a.mode, "primary": a.primary, "reverse": a.reverse or None,
                         "volume_count": count, "primary_b0_index": int(b0[0]), "reverse_b0_index": reverse_index,

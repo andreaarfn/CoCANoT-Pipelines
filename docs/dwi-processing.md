@@ -9,8 +9,10 @@ are validated. Original Windows imaging still works.
 
 After Step 3B, explicitly choose a primary 4D diffusion acquisition and, for
 TOPUP, the matching reverse PE reference from the same patient/session.
-The picker lists prepared derivatives, potentially including earlier studies
-if the derivatives folder is reused; verify the selected acquisitions.
+The picker is restricted to prepared outputs attributed to the current
+selection by the existing completion history or source matching. If that
+association is unavailable, prepare the selected acquisition again. Always
+verify that the selected acquisitions belong to the same patient/session.
 No phase encoding or readout value is invented. The worker validates
 gradient counts and values, opposite PE, matching grids, positive readout
 time and baseline volumes (b <= 50). A single-volume reverse reference without

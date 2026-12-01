@@ -1033,6 +1033,7 @@ export default function ImagingDashboard({
                   </select>
                 </label>
                 {!dwiCandidates.topup_ready && <p>TOPUP is not installed. Choose EDDY only explicitly or skip correction.</p>}
+                {!dwiCandidates.candidates.some(c => c.has_gradients) && <p role="status">No verified prepared acquisition with matching b-values and b-vectors was found for this selection. Prepare and scrub the diffusion acquisition and reference, or skip correction.</p>}
                 <label className={styles.field}>
                   <span>Primary 4D DWI (gradient pair required)</span>
                   <select value={dwiPrimary} disabled={busy} onChange={e => { setDwiPrimary(e.target.value); setDwiConfirmPair(false); }}>

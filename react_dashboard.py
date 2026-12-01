@@ -4048,7 +4048,34 @@ class CoCANoTAPI:
             self.imaging_stage_state["review"] = "not_started"
 
     def _dwi_selection_context(self, config):
-        return (str(config.imaging.derivatives_dir), tuple(self.dicom_input_paths), tuple(self.nifti_input_paths))
+        return (str(config.imaging.derivatives_dir.resolve()), self._imaging_selection_signature())
+
+    def _dwi_prepared_candidates(self, config, stages):
+        """Do not offer unrelated historical derivatives from a reused folder."""
+        root = stages["converted"].resolve()
+        signature = self._imaging_selection_signature()
+        entry = self._read_imaging_completion_history(config).get(signature, {})
+        prepared = []
+        if isinstance(entry, dict) and entry.get("stages", {}).get("scrub") == "complete":
+            for value in entry.get("prepared_files", []):
+                path = (root / str(value)).resolve()
+                if path.is_relative_to(root) and _is_nifti(path):
+                    prepared.append(path)
+        if not prepared:
+            if self.nifti_input_paths and not self.dicom_input_paths:
+                prepared = self._matched_selected_nifti_derivatives(stages["converted"])
+            elif self.dicom_input_paths and not self.nifti_input_paths:
+                prepared = self._matched_selected_dicom_derivatives(stages)
+        result = []
+        for path in dict.fromkeys(p.resolve() for p in prepared):
+            if not path.is_relative_to(root) or not _is_nifti(path):
+                continue
+            rel = path.relative_to(root)
+            base = self._strip_nifti_suffix(path)
+            ext = ".nii.gz" if path.name.endswith(".nii.gz") else ".nii"
+            if (stages["scrubbed"] / rel.parent / f"{base}_scrubbed{ext}").is_file():
+                result.append(path)
+        return result
 
     def _reset_dwi_session(self):
         self._dwi_run = None
@@ -4073,12 +4100,9 @@ class CoCANoTAPI:
         except RuntimeError:
             topup_ready = False
         candidates = []
-        for source in self._all_nifti_files(stages["converted"]):
-            relative = source.relative_to(stages["converted"])
+        for source in self._dwi_prepared_candidates(config, stages):
+            relative = source.relative_to(stages["converted"].resolve())
             base = self._strip_nifti_suffix(source)
-            extension = ".nii.gz" if source.name.endswith(".nii.gz") else ".nii"
-            if not (stages["scrubbed"] / relative.parent / f"{base}_scrubbed{extension}").is_file():
-                continue
             gradients = all(source.with_name(base + ext).is_file() for ext in (".bval", ".bvec"))
             candidates.append({"value": relative.as_posix(), "has_gradients": gradients})
         return {"available": True, "topup_ready": topup_ready, "candidates": candidates}
@@ -8891,6 +8915,10 @@ class CoCANoTAPI:
                 raise ValueError("Select the required acquisitions.")
             if payload.get("dwi_confirm_pair") is not True:
                 raise ValueError("Confirm that the selected inputs and acquisition metadata are appropriate.")
+            allowed = {path.relative_to(stages["converted"].resolve()).as_posix()
+                       for path in self._dwi_prepared_candidates(config, stages)}
+            if primary not in allowed or (mode == "topup_eddy" and reverse not in allowed):
+                raise ValueError("The acquisitions must belong to the current verified prepared selection. Reopen Step 3C or prepare the acquisition again.")
             tools_for(mode)
             root = (config.imaging.derivatives_dir / "dwi_correction_pending_review").resolve()
             final = config.imaging.bids_output_dir.resolve()
@@ -8917,7 +8945,7 @@ class CoCANoTAPI:
                 self._dwi_run = run_dir if verified else None
                 self._finish_imaging_stage("dwi", 0 if verified else 1)
                 if verified:
-                    self._imaging_log("Corrected DWI is private. Step 3D can deface it separately.")
+                    self._imaging_log(f"Corrected DWI is private. Step 3D can deface it separately. Run folder: {run_dir}")
 
             try:
                 self._start_process(command=command, workflow="imaging",
@@ -8965,6 +8993,13 @@ class CoCANoTAPI:
             ]
             if include_corrected:
                 command.extend(["--dwi-run", str(self._dwi_run)])
+                # The normal stop cleanup should also remove newly created
+                # corrected-deface outputs, but never the corrected input.
+                corrected_roots = [self._dwi_run / "defaced", self._dwi_run / "logs"]
+                context = self._imaging_cleanup_context
+                if context is not None:
+                    context["roots"].extend(_resolve_text(path) for path in corrected_roots)
+                    context["before"].update(self._snapshot_imaging_files(corrected_roots))
                 self._imaging_log("Step 3D will also deface the corrected DWI in its private folder.")
 
             if overwrite:
