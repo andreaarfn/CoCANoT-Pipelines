@@ -16,4 +16,5 @@ dependencies:
   - fsl-flirt
   - fslpy
   - flask
+  - psutil
   - pip

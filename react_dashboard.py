@@ -16,6 +16,8 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import inspect
+from functools import wraps
 import uuid
 import webbrowser
 from urllib import request as urllib_request
@@ -34,7 +36,34 @@ import numpy as np
 from matplotlib import image as mpl_image
 
 from VideoPipeline.processing import inspect_video, save_project, load_project, render_project
+from ImagingPipeline.resource_manager import (
+    SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection,
+    processing_environment, require_disk, thread_budget,
+)
 from MetadataPipeline.ingestion.sql_sources import list_source_tables, read_source_table
+
+def _imaging_serialized(*, idle=False, starting=False):
+    """Serialize source mutations and stage starts across bridge threads."""
+    def decorate(method):
+        @wraps(method)
+        def wrapped(self, *args, **kwargs):
+            if not self._imaging_command_lock.acquire(blocking=False):
+                raise RuntimeError("Another imaging request is being prepared. Try again when it finishes.")
+            try:
+                if idle and self.imaging_process is not None:
+                    raise RuntimeError("Wait for the current imaging operation to finish or stop it first.")
+                if starting:
+                    self._imaging_starting = True
+                return method(self, *args, **kwargs)
+            finally:
+                if starting:
+                    self._imaging_starting = False
+                self._imaging_command_lock.release()
+        # PyWebView inspects callable argument names to expose bridge methods.
+        wrapped.__signature__ = inspect.signature(method)
+        return wrapped
+    return decorate
+
 
 _VIDEO_PREVIEWS: dict[str, Path] = {}
 
@@ -623,6 +652,8 @@ class CoCANoTAPI:
 
         self.ephys_logs: list[str] = []
         self.imaging_logs: list[str] = []
+        self._imaging_command_lock = threading.RLock()
+        self._imaging_starting = False
 
         self.ephys_process: subprocess.Popen[str] | None = None
         self.imaging_process: subprocess.Popen[str] | None = None
@@ -3998,6 +4029,18 @@ class CoCANoTAPI:
         }:
             self.imaging_stage_state["review"] = "not_started"
 
+    def imaging_get_status(self) -> dict[str, Any]:
+        """Lightweight polling endpoint: no filesystem scans."""
+        running = self._imaging_starting or self.imaging_process is not None
+        return {
+            "status": f"Running: {self.imaging_active_operation or 'preparing'}" if running else "Ready",
+            "process_running": running,
+            "active_operation": self.imaging_active_operation,
+            "process_stages": dict(self.imaging_stage_state),
+            "logs": list(self.imaging_logs[-1000:]),
+        }
+
+    @_imaging_serialized()
     def imaging_get_state(self) -> dict[str, Any]:
         try:
             settings = load_settings_dict()
@@ -4007,17 +4050,22 @@ class CoCANoTAPI:
         imaging = settings.get("imaging", {})
         awareness = {"source": "unavailable", "note": ""}
 
+        process_running = self._imaging_starting or self.imaging_process is not None
         try:
-            config = load_imaging_config()
-            awareness = self._sync_imaging_stage_state_from_disk(config)
-        except Exception:
-            self._refresh_imaging_review_stage()
-
-        process_running = self._process_running(
-            self.imaging_process
-        )
+            usage = selection_usage(self.dicom_input_paths, self.nifti_input_paths)
+        except (OSError, ValueError) as exc:
+            usage = {"limit_bytes": SESSION_LIMIT_BYTES, "warning_bytes": SESSION_WARNING_BYTES,
+                     "over_limit": True, "error": str(exc)}
+        if not process_running:
+            try:
+                config = load_imaging_config()
+                awareness = self._sync_imaging_stage_state_from_disk(config)
+            except Exception:
+                self._refresh_imaging_review_stage()
 
         return {
+            "selection_usage": usage,
+            "processing_threads": thread_budget(),
             "dicom_input_dirs": list(self.dicom_input_paths),
             "nifti_input_dirs": list(self.nifti_input_paths),
             "raw_dicom_files": self._raw_dicom_files(),
@@ -4044,7 +4092,7 @@ class CoCANoTAPI:
                 if str(imaging.get("derivatives_dir", "") or "").strip()
                 else ""
             ),
-            "logs": list(self.imaging_logs),
+            "logs": list(self.imaging_logs[-1000:]),
         }
 
     def _select_files(
@@ -4100,38 +4148,33 @@ class CoCANoTAPI:
 
         return [str(path) for path in selected]
 
+    def _add_imaging_sources(self, kind: str, selected: list[str]) -> dict[str, Any]:
+        if not selected:
+            return self.imaging_get_state()
+        dicom = _unique_paths(list(self.dicom_input_paths) + (selected if kind == "dicom" else []))
+        nifti = _unique_paths(list(self.nifti_input_paths) + (selected if kind == "nifti" else []))
+        validate_selection(dicom, nifti)
+        self.dicom_input_paths, self.nifti_input_paths = dicom, nifti
+        self._imaging_log(f"Updated {kind.upper()} sources.")
+        return self.imaging_get_state()
+
+    @_imaging_serialized(idle=True)
     def imaging_add_dicom_files(self) -> dict[str, Any]:
-        self.dicom_input_paths = _unique_paths(
-            list(self.dicom_input_paths)
-            + self._select_files(kind="dicom")
-        )
-        self._imaging_log("Updated DICOM file sources.")
-        return self.imaging_get_state()
+        return self._add_imaging_sources("dicom", self._select_files(kind="dicom"))
 
+    @_imaging_serialized(idle=True)
     def imaging_add_dicom_folders(self) -> dict[str, Any]:
-        self.dicom_input_paths = _unique_paths(
-            list(self.dicom_input_paths)
-            + self._select_folder()
-        )
-        self._imaging_log("Updated DICOM folder sources.")
-        return self.imaging_get_state()
+        return self._add_imaging_sources("dicom", self._select_folder())
 
+    @_imaging_serialized(idle=True)
     def imaging_add_nifti_files(self) -> dict[str, Any]:
-        self.nifti_input_paths = _unique_paths(
-            list(self.nifti_input_paths)
-            + self._select_files(kind="nifti")
-        )
-        self._imaging_log("Updated NIfTI file sources.")
-        return self.imaging_get_state()
+        return self._add_imaging_sources("nifti", self._select_files(kind="nifti"))
 
+    @_imaging_serialized(idle=True)
     def imaging_add_nifti_folders(self) -> dict[str, Any]:
-        self.nifti_input_paths = _unique_paths(
-            list(self.nifti_input_paths)
-            + self._select_folder()
-        )
-        self._imaging_log("Updated NIfTI folder sources.")
-        return self.imaging_get_state()
+        return self._add_imaging_sources("nifti", self._select_folder())
 
+    @_imaging_serialized(idle=True)
     def imaging_remove_sources(
         self,
         kind: str,
@@ -4158,26 +4201,17 @@ class CoCANoTAPI:
         )
         return self.imaging_get_state()
 
+    @_imaging_serialized(idle=True)
     def imaging_save_settings(
         self,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
-        self.dicom_input_paths = _unique_paths(
-            str(value)
-            for value in payload.get(
-                "dicom_input_dirs",
-                self.dicom_input_paths,
-            )
-            if value
-        )
-        self.nifti_input_paths = _unique_paths(
-            str(value)
-            for value in payload.get(
-                "nifti_input_dirs",
-                self.nifti_input_paths,
-            )
-            if value
-        )
+        dicom = _unique_paths(str(value) for value in payload.get(
+            "dicom_input_dirs", self.dicom_input_paths) if value)
+        nifti = _unique_paths(str(value) for value in payload.get(
+            "nifti_input_dirs", self.nifti_input_paths) if value)
+        validate_selection(dicom, nifti)
+        self.dicom_input_paths, self.nifti_input_paths = dicom, nifti
 
         self._save_imaging_settings(
             derivatives_dir=str(
@@ -8393,6 +8427,7 @@ class CoCANoTAPI:
             if str(field).strip() and str(note).strip()
         }
 
+    @_imaging_serialized(idle=True, starting=True)
     def imaging_bids_convert(
         self,
         payload: dict[str, Any],
@@ -8621,6 +8656,7 @@ class CoCANoTAPI:
             "record_count": len(included),
         }
 
+    @_imaging_serialized(idle=True, starting=True)
     def imaging_run_operation(
         self,
         payload: dict[str, Any],
@@ -8637,22 +8673,12 @@ class CoCANoTAPI:
                 "Wait for the current Imaging step to finish or stop it before starting another step."
             )
 
-        self.dicom_input_paths = _unique_paths(
-            str(value)
-            for value in payload.get(
-                "dicom_input_dirs",
-                self.dicom_input_paths,
-            )
-            if value
-        )
-        self.nifti_input_paths = _unique_paths(
-            str(value)
-            for value in payload.get(
-                "nifti_input_dirs",
-                self.nifti_input_paths,
-            )
-            if value
-        )
+        dicom = _unique_paths(str(value) for value in payload.get(
+            "dicom_input_dirs", self.dicom_input_paths) if value)
+        nifti = _unique_paths(str(value) for value in payload.get(
+            "nifti_input_dirs", self.nifti_input_paths) if value)
+        validate_selection(dicom, nifti)
+        self.dicom_input_paths, self.nifti_input_paths = dicom, nifti
 
         config = self._save_imaging_settings(
             derivatives_dir=str(
@@ -8672,6 +8698,8 @@ class CoCANoTAPI:
         )
 
         if operation == "prepare":
+            usage = validate_selection(self.dicom_input_paths, self.nifti_input_paths)
+            require_disk(config.imaging.derivatives_dir, usage["total_bytes"])
             if not overwrite:
                 try:
                     if self.dicom_input_paths and not self.nifti_input_paths:
@@ -9096,6 +9124,7 @@ class CoCANoTAPI:
                 if destination.exists() and not overwrite:
                     continue
 
+                require_disk(staged_dir, source.stat().st_size)
                 shutil.copy2(source, destination)
 
             dicom_dirs.append(staged_dir)
@@ -9231,6 +9260,7 @@ class CoCANoTAPI:
                     )
                     continue
 
+                require_disk(destination_dir, nifti_path.stat().st_size)
                 shutil.copy2(
                     nifti_path,
                     destination,
@@ -10016,6 +10046,7 @@ class CoCANoTAPI:
             "review_stage": self.imaging_stage_state.get("review", "running"),
         }
 
+    @_imaging_serialized()
     def imaging_stop_operation(self) -> dict[str, Any]:
         operation = self.imaging_active_operation
 
@@ -16442,6 +16473,10 @@ class CoCANoTAPI:
                 "Another operation is already running."
             )
 
+        process_options = {}
+        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
+            process_options["env"] = processing_environment()
+            self._imaging_log(f"Sequential imaging processing; native thread budget: {thread_budget()}.")
         process = subprocess.Popen(
             command,
             cwd=str(ROOT),
@@ -16449,6 +16484,7 @@ class CoCANoTAPI:
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            **process_options,
         )
 
         if workflow == "ephys":

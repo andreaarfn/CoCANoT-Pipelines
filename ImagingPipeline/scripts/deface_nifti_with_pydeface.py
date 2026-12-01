@@ -12,6 +12,7 @@ import argparse
 import hashlib
 from datetime import datetime
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,9 @@ except ImportError as exc:
         "Could not import the shared pipeline_config.py.\n\n"
         f"Expected it here:\n{PROJECT_ROOT / 'pipeline_config.py'}"
     ) from exc
+
+
+from ImagingPipeline.resource_manager import THREAD_VARIABLES, check_nifti_job
 
 
 def nifti_base_name(path: Path) -> str:
@@ -231,7 +235,15 @@ def windows_wsl_pydeface(command: list[str]) -> list[str]:
             )
         translated.append(result.stdout.strip())
 
-    script = setup + 'exec pydeface "$@"'
+    budget = min(4, max(1, int(os.environ.get("OMP_NUM_THREADS", "1"))))
+    limits = (
+        f'threads={budget}; guest=$(nproc); '
+        'guest=$((guest / 2)); [ "$guest" -ge 1 ] || guest=1; '
+        '[ "$threads" -le "$guest" ] || threads="$guest"; '
+        + " ".join(f'export {name}="$threads";' for name in THREAD_VARIABLES)
+        + ' export OMP_DYNAMIC=FALSE MKL_DYNAMIC=FALSE; '
+    )
+    script = setup + limits + 'exec pydeface "$@"'
     return [wsl, "--exec", "bash", "-lc", script, "cocanot-pydeface", *translated]
 
 
@@ -578,6 +590,14 @@ def main() -> None:
                 "status": "failed",
                 "elapsed": None,
             })
+            continue
+
+        try:
+            check_nifti_job(nifti_path, output_subdir, "deface")
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", flush=True)
+            results.append({"input": str(relative_path), "size": input_size_text,
+                            "status": "failed", "elapsed": None})
             continue
 
         if args.overwrite:

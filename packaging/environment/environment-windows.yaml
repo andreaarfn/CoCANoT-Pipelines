@@ -13,5 +13,6 @@ dependencies:
   - pyyaml
   - dcm2niix
   - flask
+  - psutil
   - pip
 # PyDeface + FSL/flirt intentionally run in Linux under WSL2, NOT here.

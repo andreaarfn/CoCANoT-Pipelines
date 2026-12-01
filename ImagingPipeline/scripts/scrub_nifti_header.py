@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -21,6 +22,9 @@ except ImportError as exc:
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
+if str(PROJECT_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(PROJECT_DIR.parent))
+from ImagingPipeline.resource_manager import check_nifti_job
 
 DEFAULT_INPUT_DIR = PROJECT_DIR / "derivatives" / "converted_nifti"
 DEFAULT_OUTPUT_DIR = PROJECT_DIR / "derivatives" / "scrubbed_header"
@@ -494,6 +498,7 @@ def process_one_file(
     # Do not unlink existing files before a successful replacement;
     # a failed retry must not destroy an earlier usable result.
 
+    check_nifti_job(input_path, output_dir, "scrub")
     scrub_nifti_header(
         input_path=input_path,
         output_path=output_nifti,

@@ -35,6 +35,8 @@ except ImportError as exc:
         f"Expected it here:\n{PROJECT_ROOT / 'pipeline_config.py'}"
     ) from exc
 
+from ImagingPipeline.resource_manager import check_dicom_group
+
 DICOM_EXTENSIONS = {".dcm", ".ima", ""}
 
 
@@ -191,7 +193,7 @@ def run_dcm2niix(
     output_dir.mkdir(parents=True, exist_ok=True)
     command = [
         converter,
-        "-z", "y",
+        "-z", "i",  # Built-in compression avoids unrestricted pigz threads.
         "-b", "y",
         "-ba", "y",
         "-w", "1" if overwrite else "0",
@@ -339,13 +341,18 @@ def main() -> None:
             source_index=source_index,
             multiple_sources=multiple_sources,
         )
-        status = run_dcm2niix(
-            dicom_dir=dicom_dir,
-            output_dir=out_subdir,
-            filename_pattern=args.filename_pattern,
-            overwrite=args.overwrite,
-            converter=converter,
-        )
+        try:
+            check_dicom_group(dicom_dir, out_subdir)
+            status = run_dcm2niix(
+                dicom_dir=dicom_dir,
+                output_dir=out_subdir,
+                filename_pattern=args.filename_pattern,
+                overwrite=args.overwrite,
+                converter=converter,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"ERROR: {exc}", flush=True)
+            status = "failed"
         if status == "processed":
             processed += 1
         elif status == "skipped":
