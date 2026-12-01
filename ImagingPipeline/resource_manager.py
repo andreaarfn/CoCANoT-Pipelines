@@ -140,11 +140,19 @@ def require_memory(estimated_bytes):
             "with more memory; retry without overwriting verified outputs.")
 
 
-def check_nifti_job(path, output_dir, stage):
-    """Estimate from decoded dimensions. These are not hard memory limits."""
+def decoded_nifti_bytes(path):
     import nibabel as nib
     image = nib.load(str(path))
-    decoded = math.prod(int(n) for n in image.shape) * max(8, image.get_data_dtype().itemsize)
+    return math.prod(int(n) for n in image.shape) * max(8, image.get_data_dtype().itemsize)
+
+
+def estimated_nifti_memory(path, stage):
+    return (4 if stage == "deface" else 3) * decoded_nifti_bytes(path) + 256 * MIB
+
+
+def check_nifti_job(path, output_dir, stage):
+    """Estimate from decoded dimensions. These are not hard memory limits."""
+    decoded = decoded_nifti_bytes(path)
     require_memory((4 if stage == "deface" else 3) * decoded + 256 * MIB)
     require_disk(output_dir, 2 * decoded)
     if stage == "deface":

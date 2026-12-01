@@ -1,0 +1,62 @@
+name: Test imaging efficiency
+on:
+  workflow_dispatch:
+  push:
+    branches: [efficiency]
+    paths:
+      - 'ImagingPipeline/**'
+      - 'react_dashboard.py'
+      - 'react_frontend/src/**'
+      - 'react_frontend/package*.json'
+      - 'packaging/environment/**'
+      - '.github/workflows/test-imaging-efficiency.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  resource-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil nibabel numpy
+      - run: python -m py_compile react_dashboard.py ImagingPipeline/resource_manager.py ImagingPipeline/scripts/dicom_to_nifti.py ImagingPipeline/scripts/scrub_nifti_header.py ImagingPipeline/scripts/deface_nifti_with_pydeface.py
+      - run: python -m unittest discover -s ImagingPipeline/tests -p test_resource_manager.py -v
+
+  rebuild-frontend:
+    needs: resource-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react_frontend/package-lock.json
+      - run: npm ci
+        working-directory: react_frontend
+      - run: npm run build
+        working-directory: react_frontend
+      - name: Verify current imaging UI is bundled
+        run: |
+          grep -q 'Combined imaging session size' react_frontend/dist/assets/*.js
+          grep -q 'imaging_get_status' react_frontend/dist/assets/*.js
+      - name: Update tracked desktop frontend on efficiency only
+        if: github.ref == 'refs/heads/efficiency'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -f react_frontend/dist
+          if ! git diff --cached --quiet; then
+            git commit -m "Rebuild desktop frontend for imaging efficiency"
+            git push origin HEAD:efficiency
+          fi

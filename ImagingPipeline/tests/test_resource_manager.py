@@ -34,6 +34,31 @@ class ImagingResourceTests(unittest.TestCase):
         for cores, expected in [(1, 1), (2, 1), (4, 2), (8, 4), (64, 4)]:
             self.assertEqual(resources.thread_budget(cores), expected)
 
+    def test_disk_reserve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(resources.shutil, "disk_usage", return_value=type("Disk", (), {"free": resources.GIB})()):
+                with self.assertRaisesRegex(RuntimeError, "Insufficient free disk"):
+                    resources.require_disk(tmp, 1)
+
+    def test_memory_reserve(self):
+        import psutil
+        memory = type("Memory", (), {"total": 8 * resources.GIB, "available": 3 * resources.GIB})()
+        with patch.object(psutil, "virtual_memory", return_value=memory):
+            resources.require_memory(resources.GIB)
+            with self.assertRaisesRegex(RuntimeError, "Insufficient available RAM"):
+                resources.require_memory(resources.GIB + 1)
+
+    def test_nifti_estimate_uses_decoded_dimensions(self):
+        import nibabel as nib
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.nii.gz"
+            nib.save(nib.Nifti1Image(np.zeros((5, 6, 7, 8), dtype=np.int16), np.eye(4)), str(path))
+            self.assertEqual(resources.decoded_nifti_bytes(path), 5 * 6 * 7 * 8 * 8)
+            with patch.object(resources, "require_memory") as memory, patch.object(resources, "require_disk"):
+                resources.check_nifti_job(path, tmp, "deface")
+                memory.assert_called_once_with(4 * 5 * 6 * 7 * 8 * 8 + 256 * resources.MIB)
+
     def test_environment_does_not_mutate_parent(self):
         import os
         with patch.dict(os.environ, {"OMP_NUM_THREADS": "99"}):

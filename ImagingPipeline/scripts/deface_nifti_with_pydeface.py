@@ -44,7 +44,7 @@ except ImportError as exc:
     ) from exc
 
 
-from ImagingPipeline.resource_manager import THREAD_VARIABLES, check_nifti_job
+from ImagingPipeline.resource_manager import THREAD_VARIABLES, check_nifti_job, estimated_nifti_memory
 
 
 def nifti_base_name(path: Path) -> str:
@@ -243,7 +243,15 @@ def windows_wsl_pydeface(command: list[str]) -> list[str]:
         + " ".join(f'export {name}="$threads";' for name in THREAD_VARIABLES)
         + ' export OMP_DYNAMIC=FALSE MKL_DYNAMIC=FALSE; '
     )
-    script = setup + limits + 'exec pydeface "$@"'
+    required_kib = (estimated_nifti_memory(Path(command[1]), "deface") + 1023) // 1024
+    memory_check = (
+        'total=$(awk \'/^MemTotal:/{print $2}\' /proc/meminfo); '
+        'available=$(awk \'/^MemAvailable:/{print $2}\' /proc/meminfo); '
+        'reserve=$((total / 4)); [ "$reserve" -ge 1048576 ] || reserve=1048576; '
+        + f'if [ -z "$available" ] || [ "$((available - reserve))" -lt {required_kib} ]; '
+        + 'then echo "Insufficient available RAM inside WSL for this defacing job." >&2; exit 1; fi; '
+    )
+    script = setup + limits + memory_check + 'exec pydeface "$@"'
     return [wsl, "--exec", "bash", "-lc", script, "cocanot-pydeface", *translated]
 
 

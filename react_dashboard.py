@@ -8698,8 +8698,6 @@ class CoCANoTAPI:
         )
 
         if operation == "prepare":
-            usage = validate_selection(self.dicom_input_paths, self.nifti_input_paths)
-            require_disk(config.imaging.derivatives_dir, usage["total_bytes"])
             if not overwrite:
                 try:
                     if self.dicom_input_paths and not self.nifti_input_paths:
@@ -8723,6 +8721,7 @@ class CoCANoTAPI:
                         "process_stages": dict(self.imaging_stage_state),
                         "active_operation": self.imaging_active_operation,
                     }
+            require_disk(config.imaging.derivatives_dir, 0)
             cleanup_roots = [
                 stages["converted"],
                 config.imaging.derivatives_dir
@@ -9189,6 +9188,10 @@ class CoCANoTAPI:
         overwrite: bool,
     ) -> int:
         copied = 0
+        prepared_by_size: dict[int, list[Path]] = {}
+        if not overwrite:
+            for staged in self._all_nifti_files(converted_dir):
+                prepared_by_size.setdefault(staged.stat().st_size, []).append(staged)
 
         for source_index, source_text in enumerate(
             sources,
@@ -9245,9 +9248,10 @@ class CoCANoTAPI:
                     / nifti_path.name
                 )
 
+                source_size = nifti_path.stat().st_size
                 if not overwrite and any(
                     self._files_match_for_imaging_resume(nifti_path, staged)
-                    for staged in self._all_nifti_files(converted_dir)
+                    for staged in prepared_by_size.get(source_size, [])
                 ):
                     self._imaging_log(
                         f"Skipping previously staged NIfTI source: {nifti_path}"
@@ -9260,7 +9264,7 @@ class CoCANoTAPI:
                     )
                     continue
 
-                require_disk(destination_dir, nifti_path.stat().st_size)
+                require_disk(destination_dir, source_size)
                 shutil.copy2(
                     nifti_path,
                     destination,
@@ -9283,6 +9287,7 @@ class CoCANoTAPI:
                         destination_dir / extra.name,
                     )
 
+                prepared_by_size.setdefault(source_size, []).append(destination)
                 copied += 1
                 self._imaging_log(
                     f"Prepared NIfTI: {nifti_path} -> {destination}"
@@ -10061,6 +10066,8 @@ class CoCANoTAPI:
                 "process_running": False,
             }
 
+        if self.imaging_process is not None and not self._process_running(self.imaging_process):
+            raise RuntimeError("Imaging is finishing verification; wait for the current step to settle.")
         self.imaging_stage_state[operation] = "stopped"
         self._stop_process("imaging")
         removed = self._cleanup_stopped_imaging_stage(
@@ -16476,6 +16483,10 @@ class CoCANoTAPI:
         process_options = {}
         if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
             process_options["env"] = processing_environment()
+            if sys.platform != "win32":
+                process_options["start_new_session"] = True
+            else:
+                process_options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
             self._imaging_log(f"Sequential imaging processing; native thread budget: {thread_budget()}.")
         process = subprocess.Popen(
             command,
@@ -16533,6 +16544,15 @@ class CoCANoTAPI:
 
         return_code = process.wait()
 
+        if workflow == "imaging":
+            with self._imaging_command_lock:
+                if self.imaging_process is not process:
+                    return
+                self._complete_process(process, workflow, description, return_code, on_success, on_complete)
+        else:
+            self._complete_process(process, workflow, description, return_code, on_success, on_complete)
+
+    def _complete_process(self, process, workflow, description, return_code, on_success, on_complete):
         # Report the final outcome only after post-processing verification.
         # A process returning zero is not necessarily a valid final export.
 
@@ -16601,12 +16621,65 @@ class CoCANoTAPI:
         if not self._process_running(process):
             return
 
-        process.terminate()
-
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
+            # Only target the process group created for this imaging worker.
+            # Windows can enumerate native descendants; WSL guest descendants
+            # are not guaranteed to be visible to this host-side API.
+            if sys.platform != "win32":
+                import os
+                import signal
+                import time
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    process.poll()
+                    try:
+                        os.killpg(process.pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+                else:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                process.wait(timeout=5)
+            else:
+                import psutil
+                try:
+                    children = psutil.Process(process.pid).children(recursive=True)
+                except psutil.NoSuchProcess:
+                    children = []
+                process.terminate()
+                for child in reversed(children):
+                    try:
+                        child.terminate()
+                    except psutil.NoSuchProcess:
+                        pass
+                _, alive = psutil.wait_procs(children, timeout=5)
+                for child in alive:
+                    try:
+                        child.kill()
+                    except psutil.NoSuchProcess:
+                        pass
+                _, alive = psutil.wait_procs(alive, timeout=5)
+                if alive:
+                    raise RuntimeError("Some imaging child processes did not stop. Do not restart processing yet.")
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        else:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
 
         if workflow == "ephys":
             self.ephys_process = None

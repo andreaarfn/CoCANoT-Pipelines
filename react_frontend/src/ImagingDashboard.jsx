@@ -990,7 +990,7 @@ export default function ImagingDashboard({
             <div><strong>Pipeline status</strong><span>{status}</span></div>
             <button className={styles.logToggle} type="button"
               onClick={() => navigator.clipboard?.writeText(logs.length ? logs.join("\n") : "Dashboard ready.")}>
-              Copy All
+              Copy Recent
             </button>
           </div>
           <pre className={styles.log} style={{ userSelect: "text", WebkitUserSelect: "text" }}>
@@ -1081,7 +1081,7 @@ export default function ImagingDashboard({
             {globalLogOpen && (
               <button type="button" className={styles.logToggle}
                 onClick={() => navigator.clipboard?.writeText(logs.length ? logs.join("\n") : "Dashboard ready.")}>
-                Copy All
+                Copy Recent
               </button>
             )}
             <button type="button" className={styles.logToggle}
