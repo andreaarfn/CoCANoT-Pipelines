@@ -62,6 +62,7 @@ export default function ImagingDashboard({
   const [rawDicom, setRawDicom] = useState([]);
   const [rawNifti, setRawNifti] = useState([]);
   const [selectionUsage, setSelectionUsage] = useState(null);
+  const [resources, setResources] = useState(null);
   const [selecting, setSelecting] = useState(false);
   const selectingRef = useRef(false);
   const stateRequestRef = useRef(false);
@@ -128,6 +129,38 @@ export default function ImagingDashboard({
     poll();
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [view]);
+
+  useEffect(() => {
+    if (view !== "processing") return;
+    let disposed = false;
+    let timer;
+    let previous = null;
+    async function pollResources() {
+      try {
+        const bridge = api();
+        if (bridge?.imaging_get_resources) {
+          const data = await bridge.imaging_get_resources(derivativesDir, bidsOutputDir);
+          if (disposed) return;
+          let cpu = null;
+          if (data?.cpu_times && previous) {
+            const keys = Object.keys(data.cpu_times);
+            const total = keys.reduce((sum, key) => sum + data.cpu_times[key] - (previous[key] ?? 0), 0);
+            const idle = (data.cpu_times.idle ?? 0) - (previous.idle ?? 0) +
+              (data.cpu_times.iowait ?? 0) - (previous.iowait ?? 0);
+            if (total > 0) cpu = Math.max(0, Math.min(100, 100 * (total - idle) / total));
+          }
+          previous = data?.cpu_times ?? null;
+          setResources({ ...data, cpu });
+        }
+      } catch {
+        if (!disposed) setResources({ error: "Resource readings unavailable" });
+      } finally {
+        if (!disposed) timer = window.setTimeout(pollResources, 2000);
+      }
+    }
+    pollResources();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [view, derivativesDir, bidsOutputDir]);
 
   async function loadState() {
     const bridge = api();
@@ -652,7 +685,7 @@ export default function ImagingDashboard({
   const dicomStudyCount = dicomSources.length;
   const niftiStudyCount = niftiSources.length;
   const selectedStudyCount = dicomStudyCount + niftiStudyCount;
-  const selectionBlocked = !!selectionUsage?.over_limit || !!selectionUsage?.error;
+  const selectionBlocked = !!selectionUsage?.error;
   const gb = bytes => (Number(bytes || 0) / 1e9).toFixed(2);
 
   const workflowCompletion = useMemo(() => ({
@@ -825,22 +858,16 @@ export default function ImagingDashboard({
         {selectionUsage && (
           <div className={styles.awarenessNotice} role="status">
             <Database size={18} />
-            <div style={{ flex: 1 }}>
-              <strong>{selectionUsage.error ? "Unable to check selection" :
-                `${gb(selectionUsage.total_bytes)} / ${gb(selectionUsage.limit_bytes)} GB selected`}</strong>
-              {!selectionUsage.error && <>
-                <progress aria-label="Combined imaging session size" style={{ width: "100%" }}
-                  max={selectionUsage.limit_bytes} value={Math.min(selectionUsage.total_bytes, selectionUsage.limit_bytes)} />
-                <span>DICOM: {gb(selectionUsage.dicom_bytes)} GB · NIfTI: {gb(selectionUsage.nifti_bytes)} GB</span>
-              </>}
-              {selectionUsage.error ? <span>{selectionUsage.error}. Remove inaccessible sources before continuing.</span> :
-                selectionBlocked ? <span>Session limit exceeded. Remove sources to continue; keep complete DICOM series together.</span> :
-                selectionUsage.total_bytes >= selectionUsage.warning_bytes ?
-                  <span>Large dataset selected. Images will be processed one at a time.</span> :
-                  <span>Combined limit applies to all selected files and folders.</span>}
+            <div>
+              <strong>{selectionUsage.error ? "Unable to check selection" : `${gb(selectionUsage.total_bytes)} GB selected`}</strong>
+              {selectionUsage.error ? <span>{selectionUsage.error}</span> :
+                <span>DICOM: {gb(selectionUsage.dicom_bytes)} GB · NIfTI: {gb(selectionUsage.nifti_bytes)} GB</span>}
             </div>
           </div>
         )}
+        {selectionUsage && !selectionUsage.error && selectionUsage.total_bytes >= selectionUsage.warning_bytes &&
+          <div className={styles.infoStrip}>Large dataset · Processing may take longer.</div>}
+        <ImagingResourcePanel resources={resources} />
         <div className={styles.selectedSummary}>
           <div className={styles.summaryIcon}><Database size={24} strokeWidth={1.8} /></div>
           <div className={styles.summaryCopy}>
@@ -931,6 +958,7 @@ export default function ImagingDashboard({
           </div>
         </div>
 
+        <ImagingResourcePanel resources={resources} disksOnly derivativesDir={derivativesDir} bidsOutputDir={bidsOutputDir} />
         <div className={styles.sectionActions}>
           <button
             className={styles.secondaryButton}
@@ -2475,36 +2503,95 @@ function SourcePanel({
   );
 }
 
+function imagingFileSize(bytes) {
+  if (bytes == null || !Number.isFinite(Number(bytes))) return "—";
+  const n = Number(bytes);
+  if (n < 1000) return `${n} B`;
+  if (n < 1e6) return `${(n / 1000).toFixed(1)} KB`;
+  if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
+  return `${(n / 1e9).toFixed(2)} GB`;
+}
+
+function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bidsOutputDir }) {
+  if (disksOnly && !derivativesDir && !bidsOutputDir) return null;
+  const r = resources;
+  const disk = (label, data) => (
+    <div className={styles.resourceMetric}>
+      <span>{label}</span>
+      <strong>{data ? imagingFileSize(data.free) : "—"}</strong>
+      <small>{data ? `Free of ${imagingFileSize(data.total)}` : "Unavailable"}</small>
+    </div>
+  );
+  return (
+    <section className={styles.resourcePanel}>
+      <h3>{disksOnly ? "Output storage" : "System resources"}</h3>
+      {r?.error ? <div role="status">Resource readings unavailable</div> :
+        <div className={styles.resourceGrid}>
+          {disksOnly ? <>
+            {derivativesDir && disk("Derivatives drive", r?.derivatives_disk)}
+            {bidsOutputDir && disk("Final output drive", r?.bids_disk)}
+          </> : <>
+            <div className={styles.resourceMetric}>
+              <span>Available RAM</span><strong>{imagingFileSize(r?.ram_available)}</strong>
+              <small>{r?.ram_total ? `of ${imagingFileSize(r.ram_total)}` : "—"}</small>
+            </div>
+            <div className={styles.resourceMetric}>
+              <span>CPU usage</span><strong>{r?.cpu == null ? "—" : `${Math.round(r.cpu)}%`}</strong>
+              <small>{r?.cpu_cores ? `${r.cpu_cores} logical cores` : "—"}</small>
+            </div>
+            <div className={styles.resourceMetric}>
+              <span>Processing threads</span><strong>{r?.threads ?? "—"}</strong>
+            </div>
+          </>}
+        </div>}
+      {!disksOnly && r?.ram_available != null && r.ram_available < r.ram_startup_required &&
+        <div className={styles.infoStrip} role="status">Low available RAM. Close other applications before processing.</div>}
+    </section>
+  );
+}
+
 function RawFileTable({ title, rows }) {
   const [page, setPage] = useState(0);
+  const [sort, setSort] = useState("file_name");
+  const [ascending, setAscending] = useState(true);
   const pageSize = 100;
+  const sorted = useMemo(() => [...rows].sort((a, b) => {
+    const result = sort === "size_bytes"
+      ? (a.size_bytes ?? -1) - (b.size_bytes ?? -1)
+      : String(a[sort] ?? "").localeCompare(String(b[sort] ?? ""), undefined, { numeric: true });
+    return ascending ? result : -result;
+  }), [rows, sort, ascending]);
+  const total = useMemo(() => rows.reduce((sum, row) => sum + (row.size_bytes ?? 0), 0), [rows]);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, pages - 1);
-  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const visibleRows = sorted.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   return (
     <section className={styles.rawPanel}>
-      <h3>{title} ({rows.length})</h3>
-      {pages > 1 && <div>
-        <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
-        <span> Page {currentPage + 1} of {pages} </span>
-        <button type="button" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</button>
-      </div>}
+      <div className={styles.rawTableHeading}><h3>{title} ({rows.length.toLocaleString()})</h3><strong>{imagingFileSize(total)} total</strong></div>
+      <div className={styles.rawTableToolbar}>
+        <label>Arrange by <select value={sort} onChange={event => { setSort(event.target.value); setPage(0); }}>
+          <option value="file_name">File name</option><option value="size_bytes">File size</option><option value="source_name">Source</option>
+        </select></label>
+        <button type="button" className={styles.secondaryButton} onClick={() => { setAscending(!ascending); setPage(0); }}>
+          {ascending ? "↑ Ascending" : "↓ Descending"}
+        </button>
+        {pages > 1 && <div className={styles.rawPagination}>
+          <button type="button" className={styles.secondaryButton} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+          <span>Page {currentPage + 1} of {pages}</span>
+          <button type="button" className={styles.secondaryButton} disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</button>
+        </div>}
+      </div>
       <div className={styles.tableWrapper}>
         <table className={styles.table}>
-          <thead>
-            <tr><th>File Name</th><th>Source</th></tr>
-          </thead>
+          <thead><tr><th>File Name</th><th>Source</th><th className={styles.fileSizeCell}>File Size</th></tr></thead>
           <tbody>
-            {!rows.length ? (
-              <tr><td colSpan="2" className={styles.empty}>No files found.</td></tr>
-            ) : (
+            {!rows.length ? <tr><td colSpan="3" className={styles.empty}>No files found.</td></tr> :
               visibleRows.map((row, index) => (
                 <tr key={`${row.file_name}-${index}`}>
-                  <td>{row.file_name}</td>
-                  <td>{row.source_name}</td>
+                  <td>{row.file_name}</td><td>{row.source_name}</td>
+                  <td className={styles.fileSizeCell}>{imagingFileSize(row.size_bytes)}</td>
                 </tr>
-              ))
-            )}
+              ))}
           </tbody>
         </table>
       </div>
