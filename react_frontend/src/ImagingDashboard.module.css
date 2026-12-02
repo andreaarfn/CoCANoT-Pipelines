@@ -3647,3 +3647,24 @@
   .volumeNavigation .sliderRow { display:flex; flex-wrap:wrap; gap:5px; }
   .volumeNavigation .sliderRow input { flex:1; min-width:70px; }
 }
+
+
+/* Acquisition order and within-group position are distinct navigation axes. */
+.volumeAcquisition, .volumeGroups { display:grid; gap:9px; border-top:1px solid #dbe6ee; padding-top:13px; }
+.volumeSectionHeading { display:flex; align-items:center; justify-content:space-between; gap:10px; color:#344d63; font-size:13px; }
+.volumeSectionHeading strong:last-child { font-variant-numeric:tabular-nums; }
+.volumeTimeline { display:flex; gap:2px; align-items:stretch; height:24px; padding:3px 1px; }
+.volumeTimeline .volumeSegment { flex:1 1 0; min-width:0; border:0; padding:0; border-radius:2px; background:var(--volume-color); cursor:pointer; position:relative; }
+.volumeTimeline .volumeSegment[aria-current="true"] { outline:2px solid #244d70; outline-offset:2px; z-index:1; }
+.volumeTimeline .volumeSegment:hover:not(:disabled) { box-shadow:inset 0 0 0 2px #244d70; }
+.volumeTimelineEnds { display:flex; justify-content:space-between; gap:8px; }
+.volumeGroupLabel { display:flex; align-items:center; gap:7px; }
+.volumeGroupLabel i { display:inline-block; width:10px; height:10px; border-radius:3px; flex:none; }
+.volumeGroupButton { min-width:135px; }
+.volumeWithinGroup { border-top:1px solid #dbe6ee; padding-top:10px; }
+.volumeWithinGroup > div { display:grid; gap:4px; margin-right:auto; }
+.volumeWithinGroup > div strong { font-size:13px; color:#244d70; font-variant-numeric:tabular-nums; }
+@media(max-width:600px) {
+  .volumeTimeline { gap:1px; }
+  .volumeWithinGroup > div { flex-basis:100%; }
+}
