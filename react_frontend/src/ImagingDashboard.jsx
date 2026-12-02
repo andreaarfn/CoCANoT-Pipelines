@@ -133,7 +133,7 @@ export default function ImagingDashboard({
   }, [view]);
 
   useEffect(() => {
-    if (view !== "processing") return;
+    if (!["processing", "review", "metadata"].includes(view)) return;
     let disposed = false;
     let timer;
     let previous = null;
@@ -798,6 +798,7 @@ export default function ImagingDashboard({
   if (view === "review") {
     return (
       <ImagingReview
+        resources={resources}
         siteId={siteId}
         onBack={showImagingProcessing}
         onHome={onHome}
@@ -823,6 +824,7 @@ export default function ImagingDashboard({
   if (view === "metadata") {
     return (
       <ImagingBidsStep
+        resources={resources}
         siteId={siteId}
         bidsState={bidsState}
         overwrite={overwrite}
@@ -884,7 +886,6 @@ export default function ImagingDashboard({
 
         {selecting && <p role="status">Checking selected imaging data…</p>}
         {selectionUsage?.error && <div className={styles.notice} role="alert">{selectionUsage.error}</div>}
-        <ImagingResourcePanel resources={resources} />
         <div className={styles.selectedSummary}>
           <div className={styles.summaryIcon}><Database size={24} strokeWidth={1.8} /></div>
           <div className={styles.summaryCopy}>
@@ -1163,6 +1164,7 @@ export default function ImagingDashboard({
         </div>
       </WorkflowSection>
 
+      <ImagingResourcePanel resources={resources} />
       <section className={styles.statusPanel}>
         <div className={styles.statusHeader}>
           <div><strong>Pipeline Log</strong><span>Workflow processing and troubleshooting</span></div>
@@ -1498,6 +1500,7 @@ function ProcessAction({
 }
 
 function ImagingBidsStep({
+  resources,
   siteId,
   bidsState,
   overwrite,
@@ -2026,6 +2029,7 @@ function ImagingBidsStep({
       onPatientReview={onPatientReview}
     >
       <WorkflowStepper current={5} completed={completedSteps} />
+      <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Metadata & BIDS"
         description="Complete the imaging metadata, confirm the included images, and create the final BIDS-compatible output."
@@ -2805,6 +2809,7 @@ function VolumeReviewControls({ review, onChange, disabled }) {
 }
 
 function ImagingReview({
+  resources,
   siteId,
   onBack,
   onHome,
@@ -3005,6 +3010,7 @@ function ImagingReview({
       onPatientReview={onPatientReview}
     >
       <WorkflowStepper current={4} completed={completedSteps} />
+      <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Review de-identification"
         description="Review each image and choose whether to accept it, replace it, place it on hold, or exclude it."
