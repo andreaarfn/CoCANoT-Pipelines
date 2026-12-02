@@ -357,7 +357,7 @@ export default function ImagingDashboard({
       outputSettingsDirtyRef.current = true;
       setDerivativesDir(nextDerivativesDir);
       setBidsOutputDir(nextBidsOutputDir);
-      if (bridge.imaging_save_settings && nextDerivativesDir.trim() && nextBidsOutputDir.trim()) {
+      if (bridge.imaging_save_settings && (dicomSources.length || niftiSources.length) && nextDerivativesDir.trim() && nextBidsOutputDir.trim()) {
         const state = checkImagingRequest(await bridge.imaging_save_settings({
           dicom_input_dirs: dicomSources,
           nifti_input_dirs: niftiSources,
@@ -380,6 +380,7 @@ export default function ImagingDashboard({
   async function saveSettings(showConfirmation = true) {
     const bridge = api();
     if (!bridge?.imaging_save_settings || busy || selectingRef.current || commandPendingRef.current) return null;
+    if (!dicomSources.length && !niftiSources.length) return null;
     if (!derivativesDir.trim() || !bidsOutputDir.trim()) return null;
     selectingRef.current = true;
     mutationGenerationRef.current += 1;
@@ -485,6 +486,16 @@ export default function ImagingDashboard({
     }
 
     if (busy || selectingRef.current || commandPendingRef.current) return;
+    if (!dicomSources.length && !niftiSources.length) {
+      setOpenSection(1);
+      setStatus("Select imaging files in Step 1 before processing.");
+      return;
+    }
+    if (!derivativesDir.trim() || !bidsOutputDir.trim()) {
+      setOpenSection(2);
+      setStatus("Select output folders in Step 2 before processing.");
+      return;
+    }
     commandPendingRef.current = true;
     mutationGenerationRef.current += 1;
     const trackedOperation = [
@@ -971,7 +982,7 @@ export default function ImagingDashboard({
             title="Prepare NIfTI"
             description="Convert selected DICOM inputs and stage existing NIfTI files."
             state={processStages.prepare}
-            disabled={busy || selecting || selectionBlocked}
+            disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2]}
             onClick={() => runOperation("prepare")}
           />
 
@@ -980,7 +991,7 @@ export default function ImagingDashboard({
             title="Scrub Headers"
             description="Remove identifying values from staged NIfTI headers."
             state={processStages.scrub}
-            disabled={busy || selecting || selectionBlocked || processStages.prepare !== "complete"}
+            disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.prepare !== "complete"}
             onClick={() => runOperation("scrub")}
           />
 
@@ -990,7 +1001,7 @@ export default function ImagingDashboard({
             description="Create defaced copies for imaging review. Verified existing outputs are skipped unless overwrite is enabled."
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface}
-            disabled={busy || selecting || selectionBlocked || processStages.scrub !== "complete"}
+            disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
           />
 
