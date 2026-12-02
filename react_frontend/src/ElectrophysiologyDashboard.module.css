@@ -2860,3 +2860,11 @@
 .ephysOverlayLegend {display:flex;flex-wrap:wrap;gap:7px 16px;padding:8px 4px}
 .ephysOverlayLegend span {display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#30465c}
 .ephysOverlayLegend i {display:inline-block;width:16px;height:4px;border-radius:3px;flex:none}
+
+.resourcePanel { margin:14px 0; padding:14px 16px; border:1px solid #d5e2eb; border-radius:10px; background:#f8fbfd; }
+.resourcePanel h3 { margin:0 0 12px; font-size:14px; color:#344d63; }
+.resourceGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; }
+.resourceGrid > div { display:grid; align-content:start; gap:4px; min-width:0; }
+.resourceGrid span,.resourceGrid small { font-size:12px; color:#526c80; }
+.resourceGrid strong { font-size:19px; color:#244d70; font-variant-numeric:tabular-nums; }
+.resourcePanel [role=status] { margin-top:8px; font-size:13px; color:#805b20; }
