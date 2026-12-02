@@ -1020,12 +1020,6 @@ export default function ImagingDashboard({
           </div>
         )}
 
-        <ProcessProgress
-          stages={processStages}
-          activeOperation={activeOperation}
-        />
-
-        <p>Images are processed one at a time. CoCANoT checks available memory and disk space and limits supported processing threads automatically.</p>
         <div className={styles.processGrid}>
           <ProcessAction
             step="3A"
@@ -1403,52 +1397,6 @@ function WorkflowStatusCard({ title, description, state = "not_started" }) {
           </span>
         </div>
         <p>{description}</p>
-      </div>
-    </div>
-  );
-}
-
-function ProcessProgress({ stages, activeOperation }) {
-  const order = ["prepare", "scrub", "deface"];
-  const labels = {
-    prepare: "Prepare NIfTI",
-    scrub: "Scrub Headers",
-    deface: "Deface",
-  };
-
-  const completedCount = order.filter(key => stages[key] === "complete").length;
-  const activeIndex = activeOperation ? order.indexOf(activeOperation) : -1;
-  const displayStep = activeIndex >= 0
-    ? activeIndex + 1
-    : Math.min(completedCount + 1, order.length);
-
-  return (
-    <div className={styles.processProgress}>
-      <div className={styles.processProgressHeader}>
-        <div>
-          <strong>
-            {activeOperation
-              ? `Step ${displayStep} of ${order.length}: ${labels[activeOperation]}`
-              : `${completedCount} of ${order.length} required steps complete`}
-          </strong>
-          <span>
-            {activeOperation
-              ? "Processing is currently running."
-              : completedCount === order.length
-                ? "Processing is complete. Continue to image review."
-                : "Complete each step in order before finalizing the export."}
-          </span>
-        </div>
-        <span className={styles.processProgressCount}>
-          {completedCount}/{order.length}
-        </span>
-      </div>
-
-      <div className={styles.processProgressTrack}>
-        <div
-          className={styles.processProgressFill}
-          style={{ width: `${(completedCount / order.length) * 100}%` }}
-        />
       </div>
     </div>
   );
