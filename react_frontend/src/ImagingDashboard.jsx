@@ -2937,12 +2937,12 @@ function ImagingReview({
                   />
                 )}
                 <div className={styles.imageGrid}>
-                  <ImageView key={`${selectedId}-raw-axial`} label="Raw Axial" sourcePlane="Axial" is4D={Boolean(review.is_4d)} src={review.views.raw_axial} automaticLabels={review.orientation_labels?.raw_axial} edits={imageReviewEdits[`${selectedId}:raw_axial`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_axial", patch)} />
-                  <ImageView key={`${selectedId}-raw-coronal`} label="Raw Coronal" sourcePlane="Coronal" is4D={Boolean(review.is_4d)} src={review.views.raw_coronal} automaticLabels={review.orientation_labels?.raw_coronal} edits={imageReviewEdits[`${selectedId}:raw_coronal`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_coronal", patch)} />
-                  <ImageView key={`${selectedId}-raw-sagittal`} label="Raw Sagittal" sourcePlane="Sagittal" is4D={Boolean(review.is_4d)} src={review.views.raw_sagittal} automaticLabels={review.orientation_labels?.raw_sagittal} edits={imageReviewEdits[`${selectedId}:raw_sagittal`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_sagittal", patch)} />
-                  <ImageView key={`${selectedId}-defaced-axial`} label="Defaced Axial" sourcePlane="Axial" is4D={Boolean(review.is_4d)} src={review.views.defaced_axial} automaticLabels={review.orientation_labels?.defaced_axial} edits={imageReviewEdits[`${selectedId}:defaced_axial`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_axial", patch)} />
-                  <ImageView key={`${selectedId}-defaced-coronal`} label="Defaced Coronal" sourcePlane="Coronal" is4D={Boolean(review.is_4d)} src={review.views.defaced_coronal} automaticLabels={review.orientation_labels?.defaced_coronal} edits={imageReviewEdits[`${selectedId}:defaced_coronal`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_coronal", patch)} />
-                  <ImageView key={`${selectedId}-defaced-sagittal`} label="Defaced Sagittal" sourcePlane="Sagittal" is4D={Boolean(review.is_4d)} src={review.views.defaced_sagittal} automaticLabels={review.orientation_labels?.defaced_sagittal} edits={imageReviewEdits[`${selectedId}:defaced_sagittal`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_sagittal", patch)} />
+                  <ImageView key={`${selectedId}-raw-axial`} label="Raw Axial" src={review.views.raw_axial} automaticLabels={review.orientation_labels?.raw_axial} edits={imageReviewEdits[`${selectedId}:raw_axial`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_axial", patch)} />
+                  <ImageView key={`${selectedId}-raw-coronal`} label="Raw Coronal" src={review.views.raw_coronal} automaticLabels={review.orientation_labels?.raw_coronal} edits={imageReviewEdits[`${selectedId}:raw_coronal`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_coronal", patch)} />
+                  <ImageView key={`${selectedId}-raw-sagittal`} label="Raw Sagittal" src={review.views.raw_sagittal} automaticLabels={review.orientation_labels?.raw_sagittal} edits={imageReviewEdits[`${selectedId}:raw_sagittal`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_sagittal", patch)} />
+                  <ImageView key={`${selectedId}-defaced-axial`} label="Defaced Axial" src={review.views.defaced_axial} automaticLabels={review.orientation_labels?.defaced_axial} edits={imageReviewEdits[`${selectedId}:defaced_axial`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_axial", patch)} />
+                  <ImageView key={`${selectedId}-defaced-coronal`} label="Defaced Coronal" src={review.views.defaced_coronal} automaticLabels={review.orientation_labels?.defaced_coronal} edits={imageReviewEdits[`${selectedId}:defaced_coronal`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_coronal", patch)} />
+                  <ImageView key={`${selectedId}-defaced-sagittal`} label="Defaced Sagittal" src={review.views.defaced_sagittal} automaticLabels={review.orientation_labels?.defaced_sagittal} edits={imageReviewEdits[`${selectedId}:defaced_sagittal`] ?? {}} onEdit={patch => saveDirectionAnnotation("defaced_sagittal", patch)} />
                 </div>
 
                 <Slider label="Sagittal X" value={review.x} max={review.limits.x_max} onChange={value => move("x", value)} />
@@ -2994,16 +2994,14 @@ function ImagingReview({
 
 const ANATOMICAL_MARKERS = ["", "R", "L", "A", "P", "S", "I"];
 const EDGE_NAMES = ["left", "right", "top", "bottom"];
-const IMAGE_PLANES = ["Axial", "Coronal", "Sagittal", "4D"];
 
-function ImageView({ label, src, automaticLabels, sourcePlane, is4D, edits, onEdit }) {
+function ImageView({ label, src, automaticLabels, edits, onEdit }) {
   const [showLabels, setShowLabels] = useState(true);
   const [editingLabels, setEditingLabels] = useState(false);
   const rotation = edits.rotation ?? 0;
   const flipHorizontal = edits.flipHorizontal ?? false;
   const flipVertical = edits.flipVertical ?? false;
   const manualLabels = edits.manualLabels ?? null;
-  const selectedPlane = edits.plane ?? (is4D ? "4D" : sourcePlane);
   const sourceLabels = automaticLabels ?? {};
   const labels = manualLabels ?? sourceLabels;
   // Rotate the preview and markers together; the underlying NIfTI is unchanged.
@@ -3026,13 +3024,6 @@ function ImageView({ label, src, automaticLabels, sourcePlane, is4D, edits, onEd
     <div className={styles.imageView}>
       <span>{label}</span>
       <div className={styles.imageControls}>
-        <label>
-          Image plane / type
-          <select value={selectedPlane} onChange={event => onEdit({ plane: event.target.value })} aria-label={`${label} image plane or type`}>
-            {IMAGE_PLANES.map(plane => <option value={plane} key={plane}>{plane}</option>)}
-          </select>
-        </label>
-
         <label>
           <input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} />
           Anatomical direction labels
@@ -3066,7 +3057,7 @@ function ImageView({ label, src, automaticLabels, sourcePlane, is4D, edits, onEd
       <div className={styles.imageCanvas}>
         {src ? (
           <>
-            <img src={src} alt={`${label} — ${selectedPlane}`} style={{ transform: `scaleX(${flipHorizontal ? -1 : 1}) scaleY(${flipVertical ? -1 : 1}) rotate(${rotation}deg)` }} />
+            <img src={src} alt={`${label} anatomical slice`} style={{ transform: `scaleX(${flipHorizontal ? -1 : 1}) scaleY(${flipVertical ? -1 : 1}) rotate(${rotation}deg)` }} />
             {showLabels && EDGE_NAMES.map(edge => displayed[edge] ? (
               <span key={edge} className={styles[`imageSide${edge[0].toUpperCase() + edge.slice(1)}`]}>
                 {displayed[edge]}
