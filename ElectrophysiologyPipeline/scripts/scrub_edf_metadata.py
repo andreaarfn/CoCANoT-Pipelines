@@ -11,6 +11,10 @@ import os
 import tempfile
 
 import pyedflib
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ImagingPipeline.resource_manager import require_memory, require_disk, MIB
 
 
 DUMMY_STARTDATE = datetime(2000, 1, 1, 0, 0, 0)
@@ -707,6 +711,14 @@ def main() -> None:
             print("Refusing to overwrite incomplete output; use --overwrite after reviewing the files.", flush=True)
             failed += 1
             continue
+
+        # EDF scrubbing currently loads all channel arrays into RAM.
+        # Estimate float64 samples and writer/verification overhead before
+        # touching existing outputs. Stop the batch on resource failure.
+        with pyedflib.EdfReader(str(input_path)) as reader:
+            samples = sum(int(n) for n in reader.getNSamples())
+        require_memory(3 * samples * 8 + 256 * MIB)
+        require_disk(output_path.parent, 2 * input_path.stat().st_size + MIB)
 
         if args.overwrite:
             output_path.unlink(missing_ok=True)
