@@ -119,7 +119,10 @@ def selection_usage(dicom_sources, nifti_sources):
                  limit_bytes=SESSION_LIMIT_BYTES, warning_bytes=SESSION_WARNING_BYTES)
     for kind, sources in (("dicom", dicom_sources), ("nifti", nifti_sources)):
         images = set()
+        source_sizes = []
         for source in sources:
+            local_seen = set()
+            local_bytes = 0
             for path in _files(source):
                 if kind == "nifti" and not path.name.lower().endswith((".nii", ".nii.gz")):
                     continue
@@ -137,12 +140,17 @@ def selection_usage(dicom_sources, nifti_sources):
                         if item == path:
                             raise
                         continue
-                    if resolved not in seen:
+                    if resolved not in local_seen:
                         info = resolved.stat()
                         if not stat.S_ISREG(info.st_mode):
                             raise ValueError(f"Not a regular imaging file: {resolved}")
-                        seen.add(resolved)
-                        usage[kind + "_bytes"] += info.st_size
+                        local_seen.add(resolved)
+                        local_bytes += info.st_size
+                        if resolved not in seen:
+                            seen.add(resolved)
+                            usage[kind + "_bytes"] += info.st_size
+            source_sizes.append(local_bytes)
+        usage[kind + "_source_bytes"] = source_sizes
         usage[kind + "_count"] = len(images)
     usage["total_bytes"] = usage["dicom_bytes"] + usage["nifti_bytes"]
     usage["over_limit"] = False
@@ -166,7 +174,7 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
                       if name not in {"guest", "guest_nice"}},
         "cpu_cores": psutil.cpu_count() or 1, "threads": thread_budget(),
     }
-    for key, value in (("system_disk", str(Path.home().anchor or "/")), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
+    for key, value in (("system_disk", str(Path.home())), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
         if not value:
             continue
         try:
