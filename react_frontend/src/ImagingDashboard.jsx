@@ -2542,6 +2542,7 @@ function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bi
             <div className={styles.resourceMetric}>
               <span>Processing threads</span><strong>{r?.threads ?? "—"}</strong>
             </div>
+            {disk("System drive", r?.system_disk)}
           </>}
         </div>}
       {!disksOnly && r?.ram_available != null && r.ram_available < r.ram_startup_required &&
