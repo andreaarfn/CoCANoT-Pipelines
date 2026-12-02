@@ -64,6 +64,7 @@ export default function ElectrophysiologyDashboard({
 
   const [openSection, setOpenSection] = useState(1);
   const [globalLogOpen, setGlobalLogOpen] = useState(false);
+  const [resources, setResources] = useState(null);
 
   const [state, setState] = useState({
 
@@ -107,6 +108,34 @@ export default function ElectrophysiologyDashboard({
   const outputSettingsDirtyRef = useRef(false);
   const bidsRecordsRef = useRef([]);
   const exportRefreshPendingRef = useRef(false);
+
+  useEffect(() => {
+    if (!["processing", "review", "bids"].includes(view)) return;
+    let disposed = false, timer, previous = null;
+    async function poll() {
+      try {
+        const bridge = api();
+        if (bridge?.imaging_get_resources) {
+          const data = await bridge.imaging_get_resources(state.derivatives_dir, state.bids_output_dir);
+          if (disposed) return;
+          let cpu = null;
+          if (previous && data?.cpu_times) {
+            const total = Object.keys(data.cpu_times).reduce((sum, k) => sum + data.cpu_times[k] - (previous[k] ?? 0), 0);
+            const idle = (data.cpu_times.idle ?? 0) - (previous.idle ?? 0) + (data.cpu_times.iowait ?? 0) - (previous.iowait ?? 0);
+            if (total > 0) cpu = Math.max(0, Math.min(100, 100 * (total-idle)/total));
+          }
+          previous = data?.cpu_times ?? null;
+          setResources({...data, cpu});
+        }
+      } catch {
+        if (!disposed) setResources({error: true});
+      } finally {
+        if (!disposed) timer = window.setTimeout(poll, 2000);
+      }
+    }
+    poll();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [view, state.derivatives_dir, state.bids_output_dir]);
 
   function showEphysHome() {
 
@@ -915,8 +944,6 @@ export default function ElectrophysiologyDashboard({
 
           title="Prepare electrophysiology data for research use"
 
-          text="Select EDF recordings, scrub identifying header information, review the results, and convert accepted recordings to BIDS."
-
         />
 
         <div className={styles.homeCards}>
@@ -927,7 +954,7 @@ export default function ElectrophysiologyDashboard({
 
             <strong>Process electrophysiology data</strong>
 
-            <span>Open the complete EDF de-identification workflow.</span>
+            
 
           </button>
 
@@ -937,7 +964,7 @@ export default function ElectrophysiologyDashboard({
 
             <strong>Review patient data</strong>
 
-            <span>Review stored electrophysiology and metadata records.</span>
+            
 
           </button>
 
@@ -954,6 +981,7 @@ export default function ElectrophysiologyDashboard({
     return (
 
       <EDFReview
+        resources={resources}
 
         pairs={reviewPairs}
 
@@ -986,6 +1014,7 @@ export default function ElectrophysiologyDashboard({
     return (
 
       <EphysBids
+        resources={resources}
 
         state={bidsState}
 
@@ -1054,8 +1083,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Process Recordings"
 
-        text="Add EDF files or folders, choose the recordings to process, scrub headers and metadata, review outputs, and export BIDS-formatted data."
-
       />
 
       <WorkflowStepper current={openSection} completed={workflowCompletion} />
@@ -1068,8 +1095,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Select recordings"
 
-        subtitle="Add EDF files and/or folders to include in this session."
-
         open={openSection === 1}
 
         onOpen={() => setOpenSection(1)}
@@ -1081,8 +1106,6 @@ export default function ElectrophysiologyDashboard({
           <UploadCard
 
             title="Add EDF files or folders"
-
-            text="Select EDF files or a directory containing electrophysiology recordings."
 
             onChooseFiles={() => choose("files")}
 
@@ -1098,7 +1121,7 @@ export default function ElectrophysiologyDashboard({
 
           <div>
 
-            <strong>Selected data</strong>
+            <strong>{ephysSize([...new Map(records.filter(r => r.include).map(r => [r.edf_path, r.size_bytes ?? 0])).values()].reduce((a,b)=>a+b,0))} selected</strong>
 
             <span>
 
@@ -1177,6 +1200,7 @@ export default function ElectrophysiologyDashboard({
                     <th>File Name</th>
 
                     <th>Source</th>
+                    <th>File Size</th>
 
                   </tr>
 
@@ -1209,6 +1233,7 @@ export default function ElectrophysiologyDashboard({
                       <td>{record.file_name}</td>
 
                       <td>{record.source_name}</td>
+                      <td>{ephysSize(record.size_bytes)}</td>
 
                     </tr>
 
@@ -1256,8 +1281,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Set output folders"
 
-        subtitle="Choose where to save processed files. A derivatives folder is required before processing can begin."
-
         open={openSection === 2}
 
         onOpen={() => setOpenSection(2)}
@@ -1268,7 +1291,7 @@ export default function ElectrophysiologyDashboard({
 
           <FolderField
 
-            label="Derivatives output folder"
+            label="Derivatives folder (intermediate files)"
 
             value={state.derivatives_dir}
 
@@ -1284,15 +1307,11 @@ export default function ElectrophysiologyDashboard({
 
           />
 
-          <div className={styles.folderDescription}>
-
-            The derivatives folder will contain staged recordings, scrubbed EDFs, review files, and processing logs.
-
-          </div>
+          
 
           <FolderField
 
-            label="Final output folder"
+            label="Final BIDS output folder"
 
             value={state.bids_output_dir}
 
@@ -1308,11 +1327,7 @@ export default function ElectrophysiologyDashboard({
 
           />
 
-          <div className={styles.folderDescription}>
-
-            The final de-identified recordings and associated metadata will be stored here in a BIDS-compatible format.
-
-          </div>
+          
 
         </div>
 
@@ -1354,8 +1369,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Process recordings"
 
-        subtitle="Scrub identifying header information from the selected EDF recordings."
-
         open={openSection === 3}
 
         onOpen={() => setOpenSection(3)}
@@ -1369,8 +1382,6 @@ export default function ElectrophysiologyDashboard({
             number="3A"
 
             title="Scrub Included EDFs"
-
-            text="Create de-identified EDF copies from the recordings currently included."
 
             state={processStages.scrub === "running" ? "running" : workflowCompletion[3] ? "complete" : processStages.scrub}
 
@@ -1398,6 +1409,7 @@ export default function ElectrophysiologyDashboard({
 
         </label>
 
+        {processRunning && <button type="button" className={styles.secondary} onClick={async () => { try { await api()?.ephys_stop_operation?.(); await refreshProcessState(); } catch (e) { alert(String(e)); } }}>Stop Current Process</button>}
         <div className={styles.statusPanel}>
 
           <div className={styles.statusHeader}>
@@ -1455,8 +1467,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Review de-identification"
 
-        subtitle="Compare the raw and scrubbed EDF headers and annotations before continuing."
-
         open={openSection === 4}
 
         onOpen={() => setOpenSection(4)}
@@ -1466,8 +1476,6 @@ export default function ElectrophysiologyDashboard({
         <WorkflowStatusCard
 
           title="Review processed recordings"
-
-          description="Inspect the raw and scrubbed EDF headers and annotations, then save any supported edits before continuing."
 
           state={workflowCompletion[4] ? "complete" : processStages.review}
 
@@ -1501,8 +1509,6 @@ export default function ElectrophysiologyDashboard({
 
         title="Metadata & BIDS"
 
-        subtitle="Add electrophysiology metadata and create the final BIDS-compatible output."
-
         open={openSection === 5}
 
         onOpen={() => setOpenSection(5)}
@@ -1512,8 +1518,6 @@ export default function ElectrophysiologyDashboard({
         <WorkflowStatusCard
 
           title="Complete metadata and export"
-
-          description="Continue with the reviewed recordings, complete the dictionary-driven Electrophysiology metadata, and create the final BIDS-compatible output."
 
           state={workflowCompletion[5] ? "complete" : processStages.metadata_bids}
 
@@ -1547,9 +1551,10 @@ export default function ElectrophysiologyDashboard({
 
       </WorkflowSection>
 
+      <EphysResources resources={resources} />
       <section className={styles.statusPanel}>
         <div className={styles.statusHeader}>
-          <div><strong>Pipeline Log</strong><span>Processing and troubleshooting</span></div>
+          <div><strong>Pipeline Log</strong></div>
           <div className={styles.ephysLogActions}>
             {globalLogOpen && <button type="button" className={styles.secondary}
               onClick={() => navigator.clipboard?.writeText((state.logs ?? []).join("\n") || "Dashboard ready.")}>Copy All</button>}
@@ -1563,24 +1568,35 @@ export default function ElectrophysiologyDashboard({
         </pre>}
       </section>
 
-      <div className={styles.helpBar}>
-
-        <CircleHelp size={20} />
-
-        <strong>Need help?</strong>
-
-        <span>
-
-          Review the electrophysiology workflow guidance or contact the CoCANoT support team.
-
-        </span>
-
-      </div>
+      
 
     </div>
 
   );
 
+}
+
+function ephysSize(bytes) {
+  if (bytes == null || !Number.isFinite(Number(bytes))) return "—";
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1e6) return `${(bytes/1000).toFixed(1)} KB`;
+  if (bytes < 1e9) return `${(bytes/1e6).toFixed(1)} MB`;
+  return `${(bytes/1e9).toFixed(2)} GB`;
+}
+
+function EphysResources({ resources: r }) {
+  return <section className={styles.resourcePanel}>
+    <h3>System resources</h3>
+    {r?.error ? <div role="status">Resource readings unavailable</div> : <div className={styles.resourceGrid}>
+      <div><span>Available RAM</span><strong>{ephysSize(r?.ram_available)}</strong><small>of {ephysSize(r?.ram_total)}</small></div>
+      <div><span>CPU usage</span><strong>{r?.cpu == null ? "—" : Math.round(r.cpu)+"%"}</strong><small>{r?.cpu_cores ?? "—"} logical cores</small></div>
+      <div><span>Processing threads</span><strong>{r?.threads ?? "—"}</strong></div>
+      <div><span>Available storage</span><strong>{ephysSize(r?.system_disk?.free)}</strong><small>of {ephysSize(r?.system_disk?.total)}</small></div>
+      {r?.derivatives_disk && <div><span>Derivatives storage</span><strong>{ephysSize(r.derivatives_disk.free)}</strong></div>}
+      {r?.bids_disk && <div><span>Final output storage</span><strong>{ephysSize(r.bids_disk.free)}</strong></div>}
+    </div>}
+    {r?.ram_available != null && r.ram_available < r.ram_startup_required && <div role="status">Low available RAM. Close other applications before processing.</div>}
+  </section>;
 }
 
 function WorkflowStepper({ current, completed = {} }) {
@@ -1697,7 +1713,7 @@ function WorkflowSection({
 
           <strong>{title}</strong>
 
-          <small>{subtitle}</small>
+          {subtitle && <small>{subtitle}</small>}
 
         </span>
 
@@ -1755,7 +1771,7 @@ function UploadCard({
 
         <strong>{title}</strong>
 
-        <p>{text}</p>
+        {text && <p>{text}</p>}
 
         <div className={styles.uploadActions}>
 
@@ -1844,7 +1860,7 @@ function WorkflowStatusCard({ title, description, state = "not_started" }) {
 
         </div>
 
-        <p>{description}</p>
+        {description && <p>{description}</p>}
 
       </div>
 
@@ -1904,7 +1920,7 @@ function ProcessCard({
 
       <strong>{title}</strong>
 
-      <p>{text}</p>
+      {text && <p>{text}</p>}
 
       <span className={styles.processCardAction}>{label}</span>
 
@@ -1969,6 +1985,7 @@ function FolderField({ label, value, onChange, onBrowse }) {
 }
 
 function EDFReview({
+  resources,
 
   pairs,
 
@@ -2233,11 +2250,10 @@ function EDFReview({
 
         title="Electrophysiology De-identification Review"
 
-        text="Compare each raw and scrubbed EDF, confirm the de-identification result, and decide which recordings can continue."
-
       />
 
       <WorkflowStepper current={4} completed={completedSteps} />
+      <EphysResources resources={resources} />
 
       <WorkflowStatusCard
 
@@ -2425,7 +2441,7 @@ function EDFReview({
 
               <section className={styles.card}>
                 <h2>EDF signal preview</h2>
-                <p className={styles.helpText}>Inspect real recording signals and click the waveform to add an annotation at that time. Edit the event description below, then save the EDF.</p>
+                <p className={styles.helpText}>Click the waveform to add an annotation. Save changes to the EDF.</p>
                 <div className={styles.ephysPreviewControls}>
                   <label>Recording
                     <select value={previewSource} onChange={e => setPreviewSource(e.target.value)}>
@@ -2574,7 +2590,7 @@ function EDFReview({
 
                     </div>
 
-                    <p className={styles.helpText}>Mark events in the EDF recording. Onset is seconds from recording start; duration is seconds (0 for an instant). A description is required. Save each annotation to write the events into the scrubbed EDF.</p>
+                    <p className={styles.helpText}>Onset: seconds from recording start. Duration: seconds (0 for an instant). Description required.</p>
                     {(review.scrubbed.annotations ?? []).length === 0 ? (
                       <div className={styles.annotationEmpty}>No annotations. Select Add to describe an event.</div>
                     ) : (
@@ -2619,7 +2635,7 @@ function EDFReview({
 
               <section className={styles.card}>
                 <h2>Linked recording metadata</h2>
-                <p>Review or edit the JSON metadata associated with this EDF. Acquisition metadata comes first; CoCANoT dictionary metadata follows when available. Save changes to the scrubbed sidecar before exporting. If this recording was already exported, changes here do not silently overwrite its existing final export.</p>
+                <p>Save JSON changes before export. Existing final exports are not overwritten automatically.</p>
                 <textarea className={styles.ephysLinkedMetadataEditor}
                   value={metadataText} rows={12}
                   onChange={event => { setMetadataText(event.target.value); setSaveStatus({ type: "", message: "" }); }}
@@ -2743,6 +2759,7 @@ function EDFReview({
 }
 
 function EphysBids({
+  resources,
 
   state,
 
@@ -3192,17 +3209,14 @@ function EphysBids({
 
         title="Electrophysiology Metadata & BIDS Review"
 
-        text="Complete the dictionary-driven electrophysiology metadata, confirm the included recordings, and create the final BIDS-compatible output."
-
       />
 
       <WorkflowStepper current={5} completed={completedSteps} />
+      <EphysResources resources={resources} />
 
       <WorkflowStatusCard
 
         title="Metadata & BIDS"
-
-        description="Complete the electrophysiology metadata, confirm the included recordings, and create the final BIDS-compatible output."
 
         state={stageState}
 
@@ -3218,13 +3232,7 @@ function EphysBids({
 
             <h2>Electrophysiology Metadata & BIDS Review</h2>
 
-            <p className={styles.muted}>
-
-              CoCANoT fields come from the active Electrophysiology metadata dictionary.
-
-              Questions are shown in dictionary order. Project and Session ID are used for BIDS dataset organization.
-
-            </p>
+            
 
             {state?.local_database && (
 
@@ -3444,11 +3452,7 @@ function EphysBids({
 
             <h2>CoCANoT Electrophysiology Metadata</h2>
 
-            <p className={styles.helpText}>
-
-              Requiredness, input type, allowed values, conditional fields, prompts, and help text come from the active machine-readable dictionary.
-
-            </p>
+            
 
             <div className={styles.metadataForm}>
 
@@ -3610,7 +3614,7 @@ function EphysBids({
 
             <p>
 
-              Confirm the included recordings below. Conversion will create the final electrophysiology BIDS output using the metadata shown here.
+              Confirm the recordings to export.
 
             </p>
 
