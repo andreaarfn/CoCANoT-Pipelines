@@ -9668,7 +9668,32 @@ class CoCANoTAPI:
         y_index = self._clamp_review_index(shape[1] // 2 if y is None else y, shape[1])
         z_index = self._clamp_review_index(shape[2] // 2 if z is None else z, shape[2])
         volume_count = raw_image.shape[3] if len(raw_image.shape) == 4 else 1
-        volume_index = self._clamp_review_index(0 if volume is None else volume, volume_count)
+        # Reuse the acquisition screener; gradient metadata is read from the
+        # prepared image, never inferred from a 4D shape or filename alone.
+        diffusion = None
+        if len(raw_image.shape) == 4:
+            from ImagingPipeline.scripts.dwi_detection import inspect_acquisition, check_sidecar_size
+            from ImagingPipeline.scripts.dwi_correction import bvalues, companion, B0_MAX
+            stages = self._imaging_stage_paths(load_imaging_config())
+            row, _, _ = inspect_acquisition(stages["converted"], stages["scrubbed"], Path(item["key"]))
+            if row["classification"] in {"diffusion", "baseline", "possible_diffusion"}:
+                diffusion = {"classification": row["classification"], "b_values": [],
+                             "b0_indices": [], "shells": []}
+                try:
+                    bval = companion(prepared_path, ".bval")
+                    check_sidecar_size(bval)
+                    values = bvalues(bval, volume_count)
+                    diffusion["b_values"] = values.tolist()
+                    diffusion["b0_indices"] = np.flatnonzero(values <= B0_MAX).tolist()
+                    summary = row.get("shell_summary") or {}
+                    for shell in summary.get("shells", []):
+                        indices = np.flatnonzero((values >= shell["min"]) & (values <= shell["max"])).tolist()
+                        diffusion["shells"].append({**shell, "indices": indices})
+                except (OSError, ValueError, RuntimeError, OverflowError):
+                    pass
+        default_volume = (diffusion["b0_indices"][0]
+                          if diffusion and diffusion["b0_indices"] else 0)
+        volume_index = self._clamp_review_index(default_volume if volume is None else volume, volume_count)
 
         inverse_affine = np.linalg.inv(raw_image.affine)
         coordinate_axes = [
@@ -9705,8 +9730,9 @@ class CoCANoTAPI:
             for plane in ("axial", "coronal", "sagittal")
         }
         # All resampled views use RAS+ world coordinates.
-        display_raw = nib.as_closest_canonical(raw_image)
-        display_defaced = nib.as_closest_canonical(defaced_image)
+        # Canonicalize only the selected 3D volumes, not the entire 4D proxy.
+        display_raw = nib.as_closest_canonical(nib.Nifti1Image(raw, raw_image.affine))
+        display_defaced = nib.as_closest_canonical(nib.Nifti1Image(clean, defaced_image.affine))
 
         raw_header = self._header_dict(prepared_path)
         scrubbed_header = self._header_dict(scrubbed_path)
@@ -9762,8 +9788,9 @@ class CoCANoTAPI:
                 **{"defaced_" + plane: labels for plane, labels in defaced_orientation.items()},
             },
             "shape": list(shape),
-            "ndim": len(shape),
-            "is_4d": len(shape) == 4,
+            "ndim": len(raw_image.shape),
+            "is_4d": len(raw_image.shape) == 4,
+            "diffusion": diffusion,
             "spatial_warnings": spatial_warnings,
             "display_orientation": {
                 "raw_original": list(nib.aff2axcodes(raw_image.affine)),
