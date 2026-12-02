@@ -63,6 +63,8 @@ export default function ImagingDashboard({
   const [rawNifti, setRawNifti] = useState([]);
   const [selectionUsage, setSelectionUsage] = useState(null);
   const [resources, setResources] = useState(null);
+  const [storageEstimate, setStorageEstimate] = useState(null);
+  const estimateKey = JSON.stringify([dicomSources, niftiSources, selectionUsage?.total_bytes]);
   const [selecting, setSelecting] = useState(false);
   const selectingRef = useRef(false);
   const stateRequestRef = useRef(false);
@@ -161,6 +163,34 @@ export default function ImagingDashboard({
     pollResources();
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [view, derivativesDir, bidsOutputDir]);
+
+  useEffect(() => {
+    if (view !== "processing" || selecting || busy || !selectionUsage || selectionUsage.error ||
+        !(dicomSources.length || niftiSources.length)) {
+      setStorageEstimate(null);
+      return;
+    }
+    let disposed = false;
+    let timer;
+    setStorageEstimate({ loading: true, key: estimateKey });
+    async function estimate() {
+      try {
+        const bridge = api();
+        if (!bridge?.imaging_get_storage_estimate) throw new Error("Unavailable");
+        const result = await bridge.imaging_get_storage_estimate();
+        if (disposed) return;
+        if (result?.request_conflict) {
+          timer = window.setTimeout(estimate, 1000);
+          return;
+        }
+        setStorageEstimate({ ...result, key: estimateKey });
+      } catch {
+        if (!disposed) setStorageEstimate({ error: "Storage estimate unavailable.", key: estimateKey });
+      }
+    }
+    timer = window.setTimeout(estimate, 250);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [view, selecting, busy, estimateKey, selectionUsage?.error]);
 
   async function loadState() {
     const bridge = api();
@@ -893,6 +923,8 @@ export default function ImagingDashboard({
           </details>
         </div>
 
+        {!selecting && !selectionUsage?.error && (dicomSources.length > 0 || niftiSources.length > 0) &&
+          <StorageEstimatePanel result={storageEstimate?.key === estimateKey ? storageEstimate : null} />}
         <div className={styles.sectionActions}>
           <div />
           <button
@@ -2544,6 +2576,22 @@ function IntermediateCleanup({ cleaned, disabled, onReload, onStateRefresh }) {
       <button className={styles.secondaryButton} style={{color:"#a52c2c"}} disabled={working || disabled} onClick={remove}>Delete intermediate files</button>
     </div>}
     {error && <div role="alert" className={styles.notice}>{error}</div>}
+  </section>;
+}
+
+function StorageEstimatePanel({ result }) {
+  const e = result?.estimate;
+  return <section className={styles.resourcePanel}>
+    <h3>Estimated storage requirements</h3>
+    {e ? <>
+      <div className={styles.resourceGrid}>
+        <div className={styles.resourceMetric}><span>Final BIDS output</span><strong>{imagingFileSize(e.final_bytes)}</strong></div>
+        <div className={styles.resourceMetric}><span>Intermediate files</span><strong>{imagingFileSize(e.derivatives_bytes)}</strong></div>
+        <div className={styles.resourceMetric}><span>Working space and reserve</span><strong>{imagingFileSize(e.working_bytes + e.reserve_bytes)}</strong></div>
+        <div className={styles.resourceMetric}><span>Total recommended space</span><strong>{imagingFileSize(e.total_bytes)}</strong></div>
+      </div>
+      <small className={styles.mutedSmall}>Conservative uncompressed estimate; assumes all files are processed and exported.</small>
+    </> : <span role="status">{result?.error || (result?.ok ? "No image acquisitions found." : "Calculating…")}</span>}
   </section>;
 }
 
