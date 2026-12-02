@@ -58,6 +58,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 
+from ImagingPipeline.resource_manager import require_disk, require_startup_memory, MIB
 from MetadataPipeline.storage.data_link_store import PatientDataLinkStore
 
 from MetadataPipeline.validation import MetadataValidator, load_dictionary
@@ -1746,6 +1747,9 @@ def copy_record(
     output_metadata = output_json
 
 
+
+    require_startup_memory()
+    require_disk(data_dir, Path(record["edf_path"]).stat().st_size + MIB)
 
     if overwrite:
 
