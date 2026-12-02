@@ -4260,6 +4260,10 @@ class CoCANoTAPI:
             "dicom_input_dirs", self.dicom_input_paths) if value)
         nifti = _unique_paths(str(value) for value in payload.get(
             "nifti_input_dirs", self.nifti_input_paths) if value)
+        if not dicom and not nifti:
+            message = "Add at least one DICOM or NIfTI file/folder in Step 1 before continuing."
+            return {**self.imaging_get_status(), "ok": False,
+                    "request_conflict": True, "message": message, "problems": [message]}
         validate_selection(dicom, nifti)
         self.dicom_input_paths, self.nifti_input_paths = dicom, nifti
 
@@ -8781,6 +8785,10 @@ class CoCANoTAPI:
             "dicom_input_dirs", self.dicom_input_paths) if value)
         nifti = _unique_paths(str(value) for value in payload.get(
             "nifti_input_dirs", self.nifti_input_paths) if value)
+        if not dicom and not nifti:
+            message = "Add at least one DICOM or NIfTI file/folder in Step 1 before continuing."
+            return {**self.imaging_get_status(), "ok": False,
+                    "request_conflict": True, "message": message, "problems": [message]}
         validate_selection(dicom, nifti)
         self.dicom_input_paths, self.nifti_input_paths = dicom, nifti
 
