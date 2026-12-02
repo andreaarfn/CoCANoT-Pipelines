@@ -5343,6 +5343,9 @@ class CoCANoTAPI:
             return {"source": "running", "note": ""}
 
         stages = self._imaging_stage_paths(config)
+        if self._cleanup_completed(config):
+            self.imaging_stage_state = dict.fromkeys(("prepare", "scrub", "deface", "review", "metadata_bids"), "complete")
+            return {"source": "cleanup", "note": "Intermediate files intentionally removed."}
         manifest = self._load_imaging_pipeline_state(
             stages["pipeline_state"]
         )
@@ -7303,6 +7306,128 @@ class CoCANoTAPI:
         except Exception:
             pass
 
+    @staticmethod
+    def _cleanup_file_identity(path: Path) -> dict[str, Any]:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Expected a regular file for cleanup verification.")
+        info = path.stat()
+        return {"size": info.st_size, "mtime": info.st_mtime_ns,
+                "device": info.st_dev, "inode": info.st_ino}
+
+    def _cleanup_receipt(self, config):
+        return self._imaging_stage_paths(config)["pipeline_state"].parent / "intermediate_cleanup.json"
+
+    def _cleanup_completed(self, config):
+        receipt = self._load_imaging_pipeline_state(self._cleanup_receipt(config))
+        if (receipt.get("signature") != self._imaging_selection_signature()
+                or receipt.get("output") != str(config.imaging.bids_output_dir.resolve())
+                or receipt.get("state") not in {"deleting", "complete"}):
+            return None
+        try:
+            for name, identity in receipt["final_files"].items():
+                if self._cleanup_file_identity(Path(name)) != identity:
+                    return None
+            for record in receipt["records"]:
+                metadata = record["cocanot_metadata"]
+                if self.repository.get_record(self.get_site_id(), "Imaging",
+                        str(metadata["Image ID"]), patient_id=str(metadata["CoCANoT Patient ID"])) is None:
+                    return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return receipt
+
+    def _cleanup_plan(self, config):
+        # Shared NIfTI-only workspaces cannot yet establish exclusive ownership.
+        if not self.dicom_input_paths:
+            raise ValueError("Cleanup requires an isolated DICOM processing session.")
+        stages = self._imaging_stage_paths(config)
+        workspace = stages["pipeline_state"].parent
+        root = config.imaging.derivatives_dir.resolve()
+        if workspace.resolve() != root / "dicom_series_sessions" / self._imaging_selection_signature():
+            raise ValueError("Unexpected processing workspace.")
+        if any(p.is_symlink() for p in (workspace, workspace.parent, *[stages[k] for k in ("converted", "scrubbed", "defaced")])):
+            raise ValueError("Linked processing folders are not eligible for cleanup.")
+        output = config.imaging.bids_output_dir.resolve()
+        protected = [output, *[Path(p).expanduser().resolve() for p in self.dicom_input_paths + self.nifti_input_paths]]
+        for path in protected:
+            if path.is_relative_to(workspace.resolve()) or workspace.resolve().is_relative_to(path):
+                raise ValueError("Input or export overlaps the processing workspace.")
+        items, _ = self._imaging_review_items()
+        prepared = self._all_nifti_files(stages["converted"])
+        if not items or len(items) != len(prepared) or any(item["status"] != "Accepted" for item in items):
+            raise ValueError("All acquisitions must be reviewed, accepted and exported before cleanup.")
+        state = self.imaging_bids_get_state()
+        records = state.get("records", [])
+        if len(records) != len(items) or any(r["record_state"] != "completed_recorded" for r in records):
+            raise ValueError("All acquisitions must have verified exports.")
+        # Only exports verified by this version's successful worker are eligible.
+        proof = self._load_imaging_pipeline_state(workspace / "cleanup_export_proof.json")
+        if proof.get("signature") != self._imaging_selection_signature() or proof.get("output") != str(output):
+            raise ValueError("No current export verification receipt. Existing exports are retained.")
+        files, finals = {}, {}
+        by_key = {r["source_key"]: r for r in records}
+        for item in items:
+            key = item["key"]
+            record = by_key[key]
+            evidence = proof.get("records", {}).get(key, {})
+            final = Path(record["existing_export"]["nifti_path"]).resolve()
+            if not final.is_relative_to(output) or evidence.get("final") != str(final):
+                raise ValueError("Export identity changed.")
+            for name, identity in evidence.get("files", {}).items():
+                p = Path(name)
+                if not p.resolve().is_relative_to(output) or self._cleanup_file_identity(p) != identity:
+                    raise ValueError("Verified export changed.")
+                finals[name] = identity
+            if str(final) not in finals or str(_matching_json(final)) not in finals:
+                raise ValueError("Export verification is incomplete.")
+            for stage, field in (("converted", "prepared_path"), ("scrubbed", "scrubbed_path"), ("defaced", "automated_defaced_path")):
+                image = Path(item[field])
+                expected = stages[stage].resolve()
+                for p in (image, *([_matching_json(image)] if _matching_json(image) else []), *_matching_extra_sidecars(image)):
+                    if not p.resolve().is_relative_to(expected) or p.resolve() != p.absolute() or p.stat().st_nlink != 1:
+                        raise ValueError("Shared or linked intermediate file cannot be removed.")
+                    files[str(p)] = self._cleanup_file_identity(p)
+        return {"signature": self._imaging_selection_signature(), "output": str(output),
+                "state": "deleting", "files": files, "final_files": finals, "records": records}
+
+    @_imaging_serialized(idle=True)
+    def imaging_cleanup_preview(self):
+        try:
+            config = load_imaging_config()
+            receipt = self._cleanup_completed(config)
+            if receipt:
+                return {"cleaned": receipt["state"] == "complete",
+                        "error": "Interrupted cleanup; intermediate files may remain." if receipt["state"] == "deleting" else ""}
+            plan = self._cleanup_plan(config)
+            token = hashlib.sha256(json.dumps(plan["files"], sort_keys=True).encode()).hexdigest()
+            return {"ok": True, "token": token, "count": len(plan["files"]),
+                    "bytes": sum(v["size"] for v in plan["files"].values())}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @_imaging_serialized(idle=True, starting=True)
+    def imaging_cleanup_execute(self, token):
+        config = load_imaging_config()
+        plan = self._cleanup_plan(config)
+        expected = hashlib.sha256(json.dumps(plan["files"], sort_keys=True).encode()).hexdigest()
+        if token != expected:
+            raise ValueError("Cleanup selection changed. Review it again.")
+        receipt_path = self._cleanup_receipt(config)
+        def save():
+            temporary = receipt_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+            os.replace(temporary, receipt_path)
+        save()
+        for name, identity in plan["files"].items():
+            p = Path(name)
+            if p.resolve() != p.absolute() or p.stat().st_nlink != 1 or self._cleanup_file_identity(p) != identity:
+                raise ValueError("Intermediate changed during cleanup. Cleanup stopped.")
+            p.unlink()
+        plan["state"] = "complete"
+        save()
+        self._imaging_log("Removed verified exported-session intermediate files.")
+        return {"ok": True, "bytes": sum(v["size"] for v in plan["files"].values())}
+
     def imaging_bids_get_state(self) -> dict[str, Any]:
         _dictionary, rules, _validator = (
             self._imaging_dictionary_context()
@@ -7334,6 +7459,13 @@ class CoCANoTAPI:
                 },
             }
 
+        cleaned = self._cleanup_completed(config)
+        if cleaned:
+            return {"site_id": self.get_site_id(), "records": cleaned["records"],
+                    "rules": [self._imaging_rule_payload(rule) for rule in rules if not rule.get("system_generated")],
+                    "held_count": 0, "bids_output_dir": str(config.imaging.bids_output_dir),
+                    "local_database": {"site_id": self.get_site_id(), "connected": bool(self.get_site_id())},
+                    "intermediates_cleaned": True}
         accepted_payload = self.imaging_get_accepted_files()
         accepted = accepted_payload["files"]
 
@@ -8692,6 +8824,11 @@ class CoCANoTAPI:
             # A zero exit code must also correspond to an actual final
             # export for EACH selected image, not just a saved patient record.
             links = PatientDataLinkStore()
+            proof_path = self._imaging_stage_paths(config)["pipeline_state"].parent / "cleanup_export_proof.json"
+            proof = self._load_imaging_pipeline_state(proof_path)
+            signature = self._imaging_selection_signature()
+            if proof.get("signature") != signature or proof.get("output") != str(output_dir.resolve()):
+                proof = {"signature": signature, "output": str(output_dir.resolve()), "records": {}}
             for record in included:
                 metadata = record["cocanot_metadata"]
                 patient_id = str(metadata.get("CoCANoT Patient ID") or "").strip()
@@ -8710,6 +8847,20 @@ class CoCANoTAPI:
                 embedded = payload.get("CoCANoTMetadata")
                 if not isinstance(embedded, dict) or str(embedded.get("Image ID") or "") != image_id or str(embedded.get("CoCANoT Patient ID") or "") != patient_id:
                     raise RuntimeError(f"Final JSON is missing correct CoCANoTMetadata: {sidecar_path}")
+                final_path = final_path.resolve()
+                companions = [final_path, sidecar_path, *_matching_extra_sidecars(final_path)]
+                source_extras = _matching_extra_sidecars(Path(record["nifti_path"]))
+                if source_extras or str(record.get("suffix", "")).lower() == "dwi":
+                    if {p.suffix for p in companions} < {".bval", ".bvec"} or not all(
+                            final_path.with_name(self._strip_nifti_suffix(final_path) + ext).is_file()
+                            for ext in (".bval", ".bvec")):
+                        continue
+                if all(p.is_file() and p.stat().st_size > 0 for p in companions):
+                    proof["records"][str(record["source_key"])] = {
+                        "final": str(final_path),
+                        "files": {str(p.resolve()): self._cleanup_file_identity(p.resolve()) for p in companions}}
+            proof_path.parent.mkdir(parents=True, exist_ok=True)
+            proof_path.write_text(json.dumps(proof, indent=2), encoding="utf-8")
             self._imaging_log(f"Verified {len(included)} renamed BIDS image(s), matching JSON sidecars and CoCANoTMetadata.")
             draft_path = self._imaging_stage_paths(
                 config
@@ -8817,6 +8968,9 @@ class CoCANoTAPI:
             config
         )
 
+
+        if self._cleanup_completed(config):
+            raise ValueError("Intermediate files were cleaned up. Choose a new derivatives folder to regenerate them.")
 
         if self.dicom_input_paths and operation != "prepare":
             self._sync_imaging_stage_state_from_disk(config)
