@@ -37,7 +37,7 @@ from matplotlib import image as mpl_image
 
 from VideoPipeline.processing import inspect_video, save_project, load_project, render_project
 from ImagingPipeline.resource_manager import (
-    SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection, system_resources,
+    SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection, system_resources, estimate_selection_storage,
     processing_environment, require_disk, thread_budget,
     MONITORED_MEMORY_ENV, MEMORY_SAMPLE_SECONDS, MemoryWatch,
     available_memory, memory_description, require_startup_memory,
@@ -4080,6 +4080,16 @@ class CoCANoTAPI:
     @_imaging_serialized(idle=True)
     def imaging_dwi_candidates(self):
         raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
+
+    @_imaging_serialized(idle=True)
+    def imaging_get_storage_estimate(self):
+        try:
+            return {"ok": True, "estimate": estimate_selection_storage(
+                list(self.dicom_input_paths), list(self.nifti_input_paths))}
+        except Exception:
+            # An unreadable or unsupported header must never produce a
+            # misleading partial total or block the existing input workflow.
+            return {"ok": False, "error": "Storage estimate unavailable for this selection."}
 
     def imaging_get_resources(self, derivatives_dir="", bids_output_dir="") -> dict[str, Any]:
         try:
