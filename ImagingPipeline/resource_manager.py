@@ -162,6 +162,52 @@ def validate_selection(dicom_sources, nifti_sources):
     return selection_usage(dicom_sources, nifti_sources)
 
 
+def estimate_selection_storage(dicom_sources, nifti_sources):
+    """Uncompressed-equivalent planning budget, not a compression prediction.
+
+    Use the converter's series inventory for DICOM and lazy NIfTI headers.
+    Assume all selected acquisitions are exported and no existing output is
+    reusable. Temporary allowance is based on the largest acquisition.
+    """
+    import nibabel as nib
+    from ImagingPipeline.scripts.dicom_series import collect_series
+
+    sizes = []
+    if dicom_sources:
+        groups, _ = collect_series(dicom_sources)
+        for group in groups:
+            # Allow widening from stored pixel values during conversion.
+            sizes.append(sum(max(i.decoded * 4, i.size) for i in group))
+    seen = set()
+    for source in nifti_sources:
+        for path in _files(source):
+            if not path.name.lower().endswith((".nii", ".nii.gz")):
+                continue
+            path = path.resolve(strict=True)
+            if path in seen:
+                continue
+            seen.add(path)
+            image = nib.load(str(path))
+            if len(image.shape) not in (3, 4) or any(int(n) <= 0 for n in image.shape):
+                raise ValueError("Unsupported NIfTI dimensions.")
+            # Include possible wider datatype and an allowance for headers.
+            sizes.append(max(path.stat().st_size,
+                             math.prod(int(n) for n in image.shape)
+                             * max(8, image.get_data_dtype().itemsize)))
+    if not sizes:
+        return None
+    # Per-acquisition allowance for NIfTI headers, JSON and gradients.
+    total = sum(sizes) + len(sizes) * MIB
+    derivatives = 3 * total
+    final = total
+    working = 2 * max(sizes) + MIB
+    reserve = max(GIB, math.ceil((derivatives + final + working) * 0.10))
+    return {"final_bytes": final, "derivatives_bytes": derivatives,
+            "working_bytes": working, "reserve_bytes": reserve,
+            "total_bytes": derivatives + final + working + reserve,
+            "acquisition_groups": len(sizes)}
+
+
 def system_resources(derivatives_dir="", bids_output_dir=""):
     """Lightweight host snapshot; no selected-file enumeration."""
     import psutil
