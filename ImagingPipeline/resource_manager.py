@@ -166,7 +166,7 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
                       if name not in {"guest", "guest_nice"}},
         "cpu_cores": psutil.cpu_count() or 1, "threads": thread_budget(),
     }
-    for key, value in (("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
+    for key, value in (("system_disk", str(Path.home().anchor or "/")), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
         if not value:
             continue
         try:
