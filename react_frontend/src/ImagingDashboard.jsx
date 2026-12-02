@@ -2551,7 +2551,6 @@ function VolumeReviewControls({ review, onChange, disabled }) {
       <div className={styles.volumeHeading}>
         <div>
           <strong>{diffusion ? (diffusion.classification === "possible_diffusion" ? "Possible diffusion acquisition" : "Diffusion review") : "Volume review"}</strong>
-          <small>Raw and defaced images display the same volume.</small>
         </div>
         {diffusion && <div className={styles.volumeReadout}>
           <small>Current b-value</small>
@@ -2592,7 +2591,6 @@ function VolumeReviewControls({ review, onChange, disabled }) {
       {groups.length > 0 && (
         <div className={styles.volumeGroups}>
           <div className={styles.volumeSectionHeading}><strong>B-value groups</strong></div>
-          <small>Baseline and diffusion-weighted volumes can be interleaved in the acquisition.</small>
           <div className={styles.volumeGroupButtons}>
             {groups.map(group => (
               <button key={group.label} type="button" aria-pressed={active === group}
