@@ -2531,56 +2531,87 @@ function VolumeReviewControls({ review, onChange, disabled }) {
   const max = Number(review.limits.volume_max ?? 0);
   const diffusion = review.diffusion;
   const b = diffusion?.b_values?.[volume];
+  const colors = ["#4788b4", "#71988e", "#8d80b0", "#ad8d62", "#648da4", "#a77d8e"];
   const groups = [
-    ...(diffusion?.b0_indices?.length ? [{ label: "b0", indices: diffusion.b0_indices }] : []),
-    ...(diffusion?.shells ?? []).filter(shell => shell.indices?.length).map(shell => ({
-      label: `b ≈ ${shell.center}`, indices: shell.indices
+    ...(diffusion?.b0_indices?.length ? [{ label: "b0", detail: "Baseline", color: "#66788b", indices: diffusion.b0_indices }] : []),
+    ...(diffusion?.shells ?? []).filter(shell => shell.indices?.length).map((shell, index) => ({
+      label: `b ≈ ${shell.center}`, detail: "Diffusion-weighted", color: colors[index % colors.length], indices: shell.indices
     })),
   ];
-  const active = groups.find(group => group.indices.includes(volume));
+  const groupByVolume = new Map();
+  groups.forEach(group => group.indices.forEach(index => groupByVolume.set(index, group)));
+  const active = groupByVolume.get(volume);
   const position = active ? active.indices.indexOf(volume) : -1;
+  const hasTimeline = diffusion?.b_values?.length === max + 1 && groups.length > 0;
+  // Draw one segment per acquired volume, in the original order. For very
+  // large acquisitions the native range remains the accessible navigator.
+  const showSegments = hasTimeline && max < 500;
   return (
     <div className={styles.volumeNavigator}>
       <div className={styles.volumeHeading}>
         <div>
           <strong>{diffusion ? (diffusion.classification === "possible_diffusion" ? "Possible diffusion acquisition" : "Diffusion review") : "Volume review"}</strong>
-          <small>Raw and defaced views move together.</small>
+          <small>Raw and defaced images display the same volume.</small>
         </div>
-        <div className={styles.volumeReadout}>
-          <strong>Volume {volume + 1} of {max + 1}</strong>
-          {diffusion && <small>{b == null ? "B-values unavailable" : `b = ${b} s/mm²`}</small>}
+        {diffusion && <div className={styles.volumeReadout}>
+          <small>Current b-value</small>
+          <strong>{b == null ? "Unavailable" : `${b} s/mm²`}</strong>
+        </div>}
+      </div>
+      <div className={styles.volumeAcquisition}>
+        <div className={styles.volumeSectionHeading}>
+          <strong>Acquisition volume</strong>
+          <strong>{volume + 1} of {max + 1}</strong>
+        </div>
+        {showSegments && (
+          <>
+            <div className={styles.volumeTimeline} role="group" aria-label="Volumes in original acquisition order">
+              {Array.from({ length: max + 1 }, (_, index) => {
+                const group = groupByVolume.get(index);
+                const value = diffusion.b_values[index];
+                return <button key={index} type="button" tabIndex={-1}
+                  className={styles.volumeSegment} style={{ "--volume-color": group?.color ?? "#b8c5d0" }}
+                  aria-label={`Volume ${index + 1}, b = ${value} s/mm²`}
+                  aria-current={index === volume ? "true" : undefined}
+                  title={`Volume ${index + 1} · b = ${value} s/mm²`}
+                  disabled={disabled} onClick={() => onChange(index)} />;
+              })}
+            </div>
+            <div className={styles.volumeTimelineEnds}><small>First volume</small><small>Last volume</small></div>
+          </>
+        )}
+        <div className={styles.volumeNavigation}>
+          <button type="button" aria-label="Previous acquisition volume" disabled={disabled || volume <= 0}
+            onClick={() => onChange(volume - 1)}><ArrowLeft size={16} /></button>
+          <Slider label="All volumes" value={volume} max={max} displayOffset={1}
+            disabled={disabled} onChange={onChange} />
+          <button type="button" aria-label="Next acquisition volume" disabled={disabled || volume >= max}
+            onClick={() => onChange(volume + 1)}><ArrowRight size={16} /></button>
         </div>
       </div>
       {groups.length > 0 && (
         <div className={styles.volumeGroups}>
-          <small>Jump to a b-value group</small>
+          <div className={styles.volumeSectionHeading}><strong>B-value groups</strong></div>
+          <small>Baseline and diffusion-weighted volumes can be interleaved in the acquisition.</small>
           <div className={styles.volumeGroupButtons}>
             {groups.map(group => (
               <button key={group.label} type="button" aria-pressed={active === group}
-                disabled={disabled}
-                className={styles.volumeGroupButton}
-                onClick={() => onChange(group.indices[0])}>
-                <strong>{group.label}</strong><small>{group.indices.length} volumes</small>
+                disabled={disabled} className={styles.volumeGroupButton}
+                onClick={() => onChange(group.indices.includes(volume) ? volume : group.indices[0])}>
+                <span className={styles.volumeGroupLabel}><i style={{ background: group.color }} aria-hidden="true" /><strong>{group.label}</strong></span>
+                <small>{group.detail} · {group.indices.length} volumes</small>
               </button>
             ))}
           </div>
-        </div>
-      )}
-      <div className={styles.volumeNavigation}>
-        <button type="button" aria-label="Previous volume" disabled={disabled || volume <= 0}
-          onClick={() => onChange(volume - 1)}><ArrowLeft size={16} /></button>
-        <Slider label="Volume" value={volume} max={max} displayOffset={1}
-          disabled={disabled} onChange={onChange} />
-        <button type="button" aria-label="Next volume" disabled={disabled || volume >= max}
-          onClick={() => onChange(volume + 1)}><ArrowRight size={16} /></button>
-      </div>
-      {active && active.indices.length > 1 && (
-        <div className={styles.volumeWithinGroup}>
-          <small>{active.label} · {position + 1} of {active.indices.length} in group</small>
-          <button type="button" disabled={disabled || position <= 0}
-            onClick={() => onChange(active.indices[position - 1])}>Previous in group</button>
-          <button type="button" disabled={disabled || position >= active.indices.length - 1}
-            onClick={() => onChange(active.indices[position + 1])}>Next in group</button>
+          {active && (
+            <div className={styles.volumeWithinGroup}>
+              <div><small>Position within {active.label} group</small><strong>{position + 1} of {active.indices.length} volumes</strong></div>
+              <button type="button" disabled={disabled || position <= 0}
+                onClick={() => onChange(active.indices[position - 1])}>Previous {active.label}</button>
+              <button type="button" disabled={disabled || position >= active.indices.length - 1}
+                onClick={() => onChange(active.indices[position + 1])}>Next {active.label}</button>
+            </div>
+          )}
         </div>
       )}
     </div>
