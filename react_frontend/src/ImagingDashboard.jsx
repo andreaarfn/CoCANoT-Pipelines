@@ -2531,9 +2531,9 @@ function VolumeReviewControls({ review, onChange, disabled }) {
   const max = Number(review.limits.volume_max ?? 0);
   const diffusion = review.diffusion;
   const b = diffusion?.b_values?.[volume];
-  const colors = ["#4788b4", "#71988e", "#8d80b0", "#ad8d62", "#648da4", "#a77d8e"];
+  const colors = ["#367eae", "#387f70", "#8063a8", "#a04478", "#54728f", "#76843c"];
   const groups = [
-    ...(diffusion?.b0_indices?.length ? [{ label: "b0", detail: "Baseline", color: "#66788b", indices: diffusion.b0_indices }] : []),
+    ...(diffusion?.b0_indices?.length ? [{ label: "b0", detail: "Baseline", color: "#d97706", baseline: true, indices: diffusion.b0_indices }] : []),
     ...(diffusion?.shells ?? []).filter(shell => shell.indices?.length).map((shell, index) => ({
       label: `b ≈ ${shell.center}`, detail: "Diffusion-weighted", color: colors[index % colors.length], indices: shell.indices
     })),
@@ -2597,6 +2597,7 @@ function VolumeReviewControls({ review, onChange, disabled }) {
             {groups.map(group => (
               <button key={group.label} type="button" aria-pressed={active === group}
                 disabled={disabled} className={styles.volumeGroupButton}
+                data-baseline={group.baseline ? "true" : undefined}
                 onClick={() => onChange(group.indices.includes(volume) ? volume : group.indices[0])}>
                 <span className={styles.volumeGroupLabel}><i style={{ background: group.color }} aria-hidden="true" /><strong>{group.label}</strong></span>
                 <small>{group.detail} · {group.indices.length} volumes</small>
