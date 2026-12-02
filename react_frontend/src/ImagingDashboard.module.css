@@ -3680,3 +3680,24 @@
   box-shadow: inset 0 0 0 1px #d97706;
   color: #344d63;
 }
+
+
+/* Imaging selection: compact metrics and file table controls. */
+.resourcePanel { margin:14px 0; padding:14px 16px; border:1px solid #d5e2eb; border-radius:10px; background:#f8fbfd; }
+.resourcePanel h3 { margin:0 0 12px; font-size:14px; color:#344d63; }
+.resourceGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; }
+.resourceMetric { display:grid; align-content:start; gap:4px; min-width:0; }
+.resourceMetric span,.resourceMetric small { font-size:12px; color:#526c80; }
+.resourceMetric strong { font-size:19px; color:#244d70; font-variant-numeric:tabular-nums; }
+.resourcePanel .infoStrip { margin-top:12px; }
+.rawTableHeading,.rawTableToolbar,.rawPagination { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.rawTableHeading { justify-content:space-between; margin-bottom:8px; }
+.rawTableHeading h3 { margin:0; }
+.rawTableHeading > strong { color:#405a71; font-size:13px; font-variant-numeric:tabular-nums; }
+.rawTableToolbar { margin-bottom:10px; }
+.rawTableToolbar label { display:flex; align-items:center; gap:8px; font-size:12px; color:#405a71; }
+.rawTableToolbar select { border:1px solid #cddce7; border-radius:7px; background:white; color:#344d63; padding:7px 10px; font:inherit; }
+.rawTableToolbar button { min-height:30px; padding:6px 10px; font-size:12px; }
+.rawPagination { margin-left:auto; font-size:12px; color:#526c80; }
+.table .fileSizeCell { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+@media(max-width:600px) { .rawPagination { margin-left:0; } }
