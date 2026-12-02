@@ -2526,6 +2526,67 @@ function FolderField({ label, value, onChange, onBrowse, disabled }) {
   );
 }
 
+function VolumeReviewControls({ review, onChange, disabled }) {
+  const volume = Number(review.volume ?? 0);
+  const max = Number(review.limits.volume_max ?? 0);
+  const diffusion = review.diffusion;
+  const b = diffusion?.b_values?.[volume];
+  const groups = [
+    ...(diffusion?.b0_indices?.length ? [{ label: "b0", indices: diffusion.b0_indices }] : []),
+    ...(diffusion?.shells ?? []).filter(shell => shell.indices?.length).map(shell => ({
+      label: `b ≈ ${shell.center}`, indices: shell.indices
+    })),
+  ];
+  const active = groups.find(group => group.indices.includes(volume));
+  const position = active ? active.indices.indexOf(volume) : -1;
+  return (
+    <div className={styles.volumeNavigator}>
+      <div className={styles.volumeHeading}>
+        <div>
+          <strong>{diffusion ? (diffusion.classification === "possible_diffusion" ? "Possible diffusion acquisition" : "Diffusion review") : "Volume review"}</strong>
+          <small>Raw and defaced views move together.</small>
+        </div>
+        <div className={styles.volumeReadout}>
+          <strong>Volume {volume + 1} of {max + 1}</strong>
+          {diffusion && <small>{b == null ? "B-values unavailable" : `b = ${b} s/mm²`}</small>}
+        </div>
+      </div>
+      {groups.length > 0 && (
+        <div className={styles.volumeGroups}>
+          <small>Jump to a b-value group</small>
+          <div className={styles.volumeGroupButtons}>
+            {groups.map(group => (
+              <button key={group.label} type="button" aria-pressed={active === group}
+                disabled={disabled}
+                className={styles.volumeGroupButton}
+                onClick={() => onChange(group.indices[0])}>
+                <strong>{group.label}</strong><small>{group.indices.length} volumes</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className={styles.volumeNavigation}>
+        <button type="button" aria-label="Previous volume" disabled={disabled || volume <= 0}
+          onClick={() => onChange(volume - 1)}><ArrowLeft size={16} /></button>
+        <Slider label="Volume" value={volume} max={max} displayOffset={1}
+          disabled={disabled} onChange={onChange} />
+        <button type="button" aria-label="Next volume" disabled={disabled || volume >= max}
+          onClick={() => onChange(volume + 1)}><ArrowRight size={16} /></button>
+      </div>
+      {active && active.indices.length > 1 && (
+        <div className={styles.volumeWithinGroup}>
+          <small>{active.label} · {position + 1} of {active.indices.length} in group</small>
+          <button type="button" disabled={disabled || position <= 0}
+            onClick={() => onChange(active.indices[position - 1])}>Previous in group</button>
+          <button type="button" disabled={disabled || position >= active.indices.length - 1}
+            onClick={() => onChange(active.indices[position + 1])}>Next in group</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ImagingReview({
   siteId,
   onBack,
@@ -2867,6 +2928,14 @@ function ImagingReview({
                     <p>CoCANoT uses the NIfTI spatial coordinates to show axial, coronal, and sagittal cuts. Interpolation is used when a viewing plane passes between the original voxel centers, estimating intensities from neighboring voxels. Only the image displayed in the preview is resampled; the original image and its header are unchanged.</p>
                   </div>
                 )}
+                {review.is_4d && (
+                  <VolumeReviewControls
+                    key={selectedId}
+                    review={review}
+                    onChange={value => move("volume", value)}
+                    disabled={loading}
+                  />
+                )}
                 <div className={styles.imageGrid}>
                   <ImageView key={`${selectedId}-raw-axial`} label="Raw Axial" sourcePlane="Axial" is4D={Boolean(review.is_4d)} src={review.views.raw_axial} automaticLabels={review.orientation_labels?.raw_axial} edits={imageReviewEdits[`${selectedId}:raw_axial`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_axial", patch)} />
                   <ImageView key={`${selectedId}-raw-coronal`} label="Raw Coronal" sourcePlane="Coronal" is4D={Boolean(review.is_4d)} src={review.views.raw_coronal} automaticLabels={review.orientation_labels?.raw_coronal} edits={imageReviewEdits[`${selectedId}:raw_coronal`] ?? {}} onEdit={patch => saveDirectionAnnotation("raw_coronal", patch)} />
@@ -2879,42 +2948,7 @@ function ImagingReview({
                 <Slider label="Sagittal X" value={review.x} max={review.limits.x_max} onChange={value => move("x", value)} />
                 <Slider label="Coronal Y" value={review.y} max={review.limits.y_max} onChange={value => move("y", value)} />
                 <Slider label="Axial Z" value={review.z} max={review.limits.z_max} onChange={value => move("z", value)} />
-                {review.is_4d && (
-                  <>
-                    {review.diffusion && (
-                      <div className={styles.notice}>
-                        <strong>{review.diffusion.classification === "possible_diffusion" ? "Possible diffusion acquisition" : "Diffusion image (DWI)"}</strong>
-                        <p>Volume {review.volume + 1} of {review.limits.volume_max + 1}
-                          {review.diffusion.b_values?.[review.volume] != null
-                            ? ` · b = ${review.diffusion.b_values[review.volume]} s/mm²`
-                            : " · Validated b-values unavailable"}
-                        </p>
-                        {Boolean(review.diffusion.b0_indices?.length || review.diffusion.shells?.length) && (
-                          <label>
-                            Jump to b0 or detected b-value group{" "}
-                            <select value="" onChange={event => {
-                              if (event.target.value !== "") move("volume", Number(event.target.value));
-                            }}>
-                              <option value="">Choose a group</option>
-                              {Boolean(review.diffusion.b0_indices?.length) && (
-                                <option value={review.diffusion.b0_indices[0]}>b0 ({review.diffusion.b0_indices.length} volumes)</option>
-                              )}
-                              {(review.diffusion.shells ?? []).map((shell, index) => (
-                                <option key={index} value={shell.indices[0]}>b ≈ {shell.center} ({shell.count} volumes)</option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                      </div>
-                    )}
-                    <Slider
-                      label={review.diffusion ? "Diffusion volume" : "4D volume"}
-                      value={review.volume}
-                      max={review.limits.volume_max}
-                      onChange={value => move("volume", value)}
-                    />
-                  </>
-                )}
+
 
 
               </section>
@@ -3045,7 +3079,7 @@ function ImageView({ label, src, automaticLabels, sourcePlane, is4D, edits, onEd
   );
 }
 
-function Slider({ label, value, max, onChange, disabled = false }) {
+function Slider({ label, value, max, onChange, disabled = false, displayOffset = 0 }) {
   const [localValue, setLocalValue] = useState(Number(value ?? 0));
   const timerRef = useRef(null);
   const draggingRef = useRef(false);
@@ -3096,7 +3130,7 @@ function Slider({ label, value, max, onChange, disabled = false }) {
         onBlur={finishChange}
         onChange={event => queueChange(event.target.value)}
       />
-      <strong>{localValue} / {max}</strong>
+      <strong>{localValue + displayOffset} / {max + displayOffset}</strong>
     </label>
   );
 }
