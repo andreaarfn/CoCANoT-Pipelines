@@ -2582,15 +2582,15 @@ function IntermediateCleanup({ cleaned, disabled, onReload, onStateRefresh }) {
 function StorageEstimatePanel({ result }) {
   const e = result?.estimate;
   return <section className={styles.resourcePanel}>
-    <h3>Estimated storage requirements</h3>
+    <h3>Estimated storage</h3>
     {e ? <>
       <div className={styles.resourceGrid}>
         <div className={styles.resourceMetric}><span>Final BIDS output</span><strong>{imagingFileSize(e.final_bytes)}</strong></div>
         <div className={styles.resourceMetric}><span>Intermediate files</span><strong>{imagingFileSize(e.derivatives_bytes)}</strong></div>
-        <div className={styles.resourceMetric}><span>Working space and reserve</span><strong>{imagingFileSize(e.working_bytes + e.reserve_bytes)}</strong></div>
-        <div className={styles.resourceMetric}><span>Total recommended space</span><strong>{imagingFileSize(e.total_bytes)}</strong></div>
+        <div className={styles.resourceMetric}><span>Working space + reserve</span><strong>{imagingFileSize(e.working_bytes + e.reserve_bytes)}</strong></div>
+        <div className={styles.resourceMetric}><span>Recommended free space</span><strong>{imagingFileSize(e.total_bytes)}</strong></div>
       </div>
-      <small className={styles.mutedSmall}>Conservative uncompressed estimate; assumes all files are processed and exported.</small>
+
     </> : <span role="status">{result?.error || (result?.ok ? "No image acquisitions found." : "Calculating…")}</span>}
   </section>;
 }
