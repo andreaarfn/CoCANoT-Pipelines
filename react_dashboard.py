@@ -37,7 +37,7 @@ from matplotlib import image as mpl_image
 
 from VideoPipeline.processing import inspect_video, save_project, load_project, render_project
 from ImagingPipeline.resource_manager import (
-    SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection,
+    SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection, system_resources,
     processing_environment, require_disk, thread_budget,
     MONITORED_MEMORY_ENV, MEMORY_SAMPLE_SECONDS, MemoryWatch,
     available_memory, memory_description, require_startup_memory,
@@ -3962,8 +3962,8 @@ class CoCANoTAPI:
         self._stop_process("ephys")
         return {"ok": True, "status": "Stopped"}
 
-    def _raw_dicom_files(self) -> list[dict[str, str]]:
-        rows: list[dict[str, str]] = []
+    def _raw_dicom_files(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
         seen: set[str] = set()
 
         for source_text in self.dicom_input_paths:
@@ -3994,13 +3994,14 @@ class CoCANoTAPI:
                     {
                         "file_name": path.name,
                         "source_name": source_name,
+                        "size_bytes": path.stat().st_size,
                     }
                 )
 
         return rows
 
-    def _raw_nifti_files(self) -> list[dict[str, str]]:
-        rows: list[dict[str, str]] = []
+    def _raw_nifti_files(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
         seen: set[str] = set()
 
         for source_text in self.nifti_input_paths:
@@ -4030,6 +4031,7 @@ class CoCANoTAPI:
                     {
                         "file_name": path.name,
                         "source_name": source_name,
+                        "size_bytes": path.stat().st_size,
                     }
                 )
 
@@ -4078,6 +4080,12 @@ class CoCANoTAPI:
     @_imaging_serialized(idle=True)
     def imaging_dwi_candidates(self):
         raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
+
+    def imaging_get_resources(self, derivatives_dir="", bids_output_dir="") -> dict[str, Any]:
+        try:
+            return system_resources(derivatives_dir, bids_output_dir)
+        except (OSError, RuntimeError, ImportError, ValueError) as exc:
+            return {"error": str(exc)}
 
     def imaging_get_status(self) -> dict[str, Any]:
         """Lightweight polling endpoint: no filesystem scans."""
