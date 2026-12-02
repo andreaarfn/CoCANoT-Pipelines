@@ -3704,3 +3704,10 @@
 
 .sourcePath { flex:1; min-width:0; overflow-wrap:anywhere; }
 .sourceSize { margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums; color:#405a71; }
+
+.estimateLabel { display:flex; align-items:center; gap:5px; }
+.estimateHelpButton { display:inline-flex; align-items:center; justify-content:center; flex:none; width:22px; height:22px; padding:0; border:0; border-radius:4px; color:#526c80; background:transparent; cursor:pointer; }
+.estimateHelpButton:hover,.estimateHelpButton[aria-expanded="true"] { color:#244d70; background:#e5edf4; }
+.estimateHelpButton:focus-visible { outline:2px solid #367eae; outline-offset:2px; }
+.estimateHelpText { font-size:12px; line-height:1.45; color:#526c80; padding-top:4px; }
+.estimateHelpText[hidden] { display:none; }
