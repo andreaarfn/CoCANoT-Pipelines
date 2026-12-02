@@ -360,6 +360,7 @@ def _scan_edf_sources(sources: list[str]) -> list[dict[str, Any]]:
                     "relative_path": str(relative),
                     "edf_path": str(edf_path),
                     "file_name": edf_path.name,
+                    "size_bytes": edf_path.stat().st_size,
                 }
             )
             counter += 1
@@ -2124,6 +2125,14 @@ class CoCANoTAPI:
         return self.ephys_get_state()
 
     def ephys_run_operation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._imaging_command_lock:
+            if self.ephys_process is not None or self.imaging_process is not None or self._imaging_starting:
+                raise RuntimeError("Another processing operation is active.")
+            if str(payload.get("operation", "")).lower() == "scrub":
+                require_startup_memory()
+            return self._ephys_run_operation_locked(payload)
+
+    def _ephys_run_operation_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
         operation = str(payload.get("operation", "")).strip().lower()
         records = payload.get("records", [])
 
@@ -2290,6 +2299,7 @@ class CoCANoTAPI:
                     destination = staging / f"edf-{source_id}-{source_hash[:12]}" / source.name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if not destination.exists():
+                    require_disk(destination.parent, source.stat().st_size)
                     shutil.copy2(source, destination)
                 hash_cache[str(destination.resolve())] = source_hash
                 existing_by_size.setdefault(source.stat().st_size, []).append(destination)
@@ -3734,10 +3744,14 @@ class CoCANoTAPI:
             ),
         }
 
-    def ephys_bids_convert(
-        self,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
+    def ephys_bids_convert(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._imaging_command_lock:
+            if self.ephys_process is not None or self.imaging_process is not None or self._imaging_starting:
+                raise RuntimeError("Another processing operation is active.")
+            require_startup_memory()
+            return self._ephys_bids_convert_locked(payload)
+
+    def _ephys_bids_convert_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
         validation = (
             self.ephys_bids_validate(
                 payload
@@ -3959,8 +3973,14 @@ class CoCANoTAPI:
         }
 
     def ephys_stop_operation(self) -> dict[str, Any]:
-        self._stop_process("ephys")
-        return {"ok": True, "status": "Stopped"}
+        with self._imaging_command_lock:
+            operation = self.ephys_active_operation
+            self._stop_process("ephys")
+            if operation in {"scrub", "bids"}:
+                self.ephys_stage_state["scrub" if operation == "scrub" else "metadata_bids"] = "stopped"
+            self.ephys_active_operation = ""
+            self.ephys_status = "Stopped"
+            return {"ok": True, "status": "Stopped"}
 
     def _raw_dicom_files(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -8934,6 +8954,8 @@ class CoCANoTAPI:
         self,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        if self.ephys_process is not None:
+            raise RuntimeError("Electrophysiology processing is active.")
         operation = str(
             payload.get("operation", "")
         ).strip().lower()
@@ -16781,7 +16803,7 @@ class CoCANoTAPI:
             else self.imaging_process
         )
 
-        if self._process_running(current):
+        if current is not None or (workflow == "imaging" and self.ephys_process is not None):
             raise RuntimeError(
                 "Another operation is already running."
             )
@@ -16806,6 +16828,15 @@ class CoCANoTAPI:
             else:
                 process_options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
             self._imaging_log(f"Sequential imaging processing; native thread budget: {thread_budget()}.")
+        if workflow == "ephys":
+            initial = require_startup_memory()
+            process_options["env"] = processing_environment()
+            process_options["env"].pop(MONITORED_MEMORY_ENV, None)
+            if sys.platform != "win32":
+                process_options["start_new_session"] = True
+            else:
+                process_options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            self._ephys_log(f"RAM preflight: {memory_description(initial)}; native thread budget: {thread_budget()}.")
         process = subprocess.Popen(
             command,
             cwd=str(ROOT),
@@ -16839,10 +16870,36 @@ class CoCANoTAPI:
             daemon=True,
         )
         thread.start()
+        if workflow == "ephys":
+            threading.Thread(target=self._watch_ephys_memory, args=(process,), daemon=True).start()
         if monitor_memory:
             threading.Thread(target=self._watch_imaging_memory,
                              args=(process, self.imaging_active_operation),
                              daemon=True).start()
+
+    def _watch_ephys_memory(self, process):
+        import time
+        watch = MemoryWatch()
+        while self.ephys_process is process and self._process_running(process):
+            try:
+                memory = available_memory()
+                state = watch.observe(memory)
+                if state == "warning":
+                    self._ephys_log(f"RAM warning: {memory_description(memory)}.")
+                elif state == "recovered":
+                    self._ephys_log(f"RAM recovered: {memory_description(memory)}.")
+                if state not in {"critical", "sustained_low"}:
+                    time.sleep(MEMORY_SAMPLE_SECONDS)
+                    continue
+                reason = f"Low available RAM: {memory_description(memory)}."
+            except Exception as exc:
+                reason = f"Memory monitoring unavailable: {exc}"
+            with self._imaging_command_lock:
+                if self.ephys_process is not process or not self._process_running(process):
+                    return
+                self._ephys_log(f"RAM safeguard: {reason}")
+                self.ephys_stop_operation()
+            return
 
     def _watch_imaging_memory(self, process, operation):
         """Supervise only this exact native worker; never kill another task."""
@@ -16914,7 +16971,10 @@ class CoCANoTAPI:
                     return
                 self._complete_process(process, workflow, description, return_code, on_success, on_complete)
         else:
-            self._complete_process(process, workflow, description, return_code, on_success, on_complete)
+            with self._imaging_command_lock:
+                if self.ephys_process is not process:
+                    return
+                self._complete_process(process, workflow, description, return_code, on_success, on_complete)
 
     def _complete_process(self, process, workflow, description, return_code, on_success, on_complete):
         # Report the final outcome only after post-processing verification.
@@ -16985,7 +17045,7 @@ class CoCANoTAPI:
         if not self._process_running(process):
             return
 
-        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
+        if workflow == "ephys" or (workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}):
             # Only target the process group created for this imaging worker.
             # Windows can enumerate native descendants; WSL guest descendants
             # are not guaranteed to be visible to this host-side API.
