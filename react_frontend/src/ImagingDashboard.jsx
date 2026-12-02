@@ -832,22 +832,20 @@ export default function ImagingDashboard({
         number={1}
         complete={workflowCompletion[1]}
         title="Select imaging data"
-        subtitle="Add DICOM or NIfTI files and/or folders to include in this session."
+        subtitle="DICOM and NIfTI"
         open={openSection === 1}
         onToggle={() => setOpenSection(1)}
       >
         <div className={styles.uploadGrid}>
           <UploadCard
-            title="Add DICOM files or folders"
-            description="Select DICOM files or a directory containing DICOM studies."
+            title="Add DICOM"
             onChooseFiles={() => chooseSource("dicom", "files")}
             onChooseFolder={() => chooseSource("dicom", "folders")}
             disabled={busy || selecting}
           />
 
           <UploadCard
-            title="Add NIfTI files or folders"
-            description="Select NIfTI files or a directory containing NIfTI images."
+            title="Add NIfTI"
             onChooseFiles={() => chooseSource("nifti", "files")}
             onChooseFolder={() => chooseSource("nifti", "folders")}
             disabled={busy || selecting}
@@ -855,27 +853,16 @@ export default function ImagingDashboard({
         </div>
 
         {selecting && <p role="status">Checking selected imaging data…</p>}
-        {selectionUsage && (
-          <div className={styles.awarenessNotice} role="status">
-            <Database size={18} />
-            <div>
-              <strong>{selectionUsage.error ? "Unable to check selection" : `${gb(selectionUsage.total_bytes)} GB selected`}</strong>
-              {selectionUsage.error ? <span>{selectionUsage.error}</span> :
-                <span>DICOM: {gb(selectionUsage.dicom_bytes)} GB · NIfTI: {gb(selectionUsage.nifti_bytes)} GB</span>}
-            </div>
-          </div>
-        )}
-        {selectionUsage && !selectionUsage.error && selectionUsage.total_bytes >= selectionUsage.warning_bytes &&
-          <div className={styles.infoStrip}>Large dataset · Processing may take longer.</div>}
+        {selectionUsage?.error && <div className={styles.notice} role="alert">{selectionUsage.error}</div>}
         <ImagingResourcePanel resources={resources} />
         <div className={styles.selectedSummary}>
           <div className={styles.summaryIcon}><Database size={24} strokeWidth={1.8} /></div>
           <div className={styles.summaryCopy}>
-            <strong>Selected data</strong>
+            <strong>{selectionUsage && !selectionUsage.error ? `${imagingFileSize(selectionUsage.total_bytes)} selected` : "Selected data"}</strong>
             <span>
-              {dicomStudyCount} DICOM source{dicomStudyCount === 1 ? "" : "s"}
+              {dicomStudyCount} DICOM source{dicomStudyCount === 1 ? "" : "s"}{selectionUsage && !selectionUsage.error ? ` · ${imagingFileSize(selectionUsage.dicom_bytes)}` : ""}
               <span className={styles.summaryDivider}>|</span>
-              {niftiStudyCount} NIfTI source{niftiStudyCount === 1 ? "" : "s"}
+              {niftiStudyCount} NIfTI source{niftiStudyCount === 1 ? "" : "s"}{selectionUsage && !selectionUsage.error ? ` · ${imagingFileSize(selectionUsage.nifti_bytes)}` : ""}
             </span>
           </div>
 
@@ -885,6 +872,7 @@ export default function ImagingDashboard({
               <SelectedSourceList
                 title="DICOM sources"
                 sources={dicomSources}
+                sourceBytes={selectionUsage?.dicom_source_bytes}
                 selected={selectedDicom}
                 setSelected={setSelectedDicom}
                 remove={() => removeSources("dicom")}
@@ -893,6 +881,7 @@ export default function ImagingDashboard({
               <SelectedSourceList
                 title="NIfTI sources"
                 sources={niftiSources}
+                sourceBytes={selectionUsage?.nifti_source_bytes}
                 selected={selectedNifti}
                 setSelected={setSelectedNifti}
                 remove={() => removeSources("nifti")}
@@ -1275,7 +1264,7 @@ function UploadCard({
       <div className={styles.fileIcon}><Upload size={24} strokeWidth={1.8} /></div>
       <div className={styles.uploadCopy}>
         <strong>{title}</strong>
-        <span>{description}</span>
+        {description && <span>{description}</span>}
 
         <div className={styles.uploadActions}>
           <button
@@ -1302,6 +1291,7 @@ function UploadCard({
 function SelectedSourceList({
   title,
   sources,
+  sourceBytes,
   selected,
   setSelected,
   remove,
@@ -1338,7 +1328,8 @@ function SelectedSourceList({
                 checked={selected.includes(index)}
                 onChange={() => toggle(index)}
               />
-              <span>{source}</span>
+              <span className={styles.sourcePath}>{source}</span>
+              <span className={styles.sourceSize}>{imagingFileSize(sourceBytes?.[index])}</span>
             </label>
           ))
         )}
@@ -2586,7 +2577,7 @@ function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bi
             <div className={styles.resourceMetric}>
               <span>Processing threads</span><strong>{r?.threads ?? "—"}</strong>
             </div>
-            {disk("System drive", r?.system_disk)}
+            {disk("Available storage", r?.system_disk)}
           </>}
         </div>}
       {!disksOnly && r?.ram_available != null && r.ram_available < r.ram_startup_required &&
