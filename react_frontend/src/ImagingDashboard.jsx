@@ -2008,6 +2008,8 @@ function ImagingBidsStep({
         description="Complete the imaging metadata, confirm the included images, and create the final BIDS-compatible output."
         state={stageState}
       />
+      {(bidsState?.intermediates_cleaned || (records.length > 0 && exportedCount === records.length)) &&
+        <IntermediateCleanup cleaned={bidsState?.intermediates_cleaned} disabled={busy} onReload={onReload} onStateRefresh={onStateRefresh} />}
       <section className={styles.card}>
         <div className={styles.bidsHeading}>
           <div>
@@ -2510,6 +2512,48 @@ function imagingFileSize(bytes) {
   if (n < 1e6) return `${(n / 1000).toFixed(1)} KB`;
   if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
   return `${(n / 1e9).toFixed(2)} GB`;
+}
+
+function IntermediateCleanup({ cleaned, disabled, onReload, onStateRefresh }) {
+  const [plan, setPlan] = useState(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  async function preview() {
+    setWorking(true); setError(""); setPlan(null);
+    try {
+      const result = checkImagingRequest(await api().imaging_cleanup_preview());
+      if (!result?.ok) throw new Error(result?.error || "Cleanup is unavailable.");
+      setPlan(result);
+    } catch (e) { setError(String(e.message || e)); }
+    finally { setWorking(false); }
+  }
+  async function remove() {
+    if (!plan || !window.confirm(`Permanently delete ${plan.count} intermediate files (${imagingFileSize(plan.bytes)})? Original inputs and final exports are retained.`)) return;
+    setWorking(true); setError("");
+    try {
+      const result = checkImagingRequest(await api().imaging_cleanup_execute(plan.token));
+      if (!result?.ok) throw new Error(result?.error || "Cleanup did not complete.");
+      setPlan(null);
+      await onReload?.();
+      await onStateRefresh?.();
+    } catch (e) { setError(String(e.message || e)); setPlan(null); }
+    finally { setWorking(false); }
+  }
+  return <section className={styles.resourcePanel}>
+    <div className={styles.rawTableHeading}>
+      <h3>Intermediate files</h3>
+      {cleaned ? <strong>Cleaned up</strong> :
+        <button className={styles.secondaryButton} disabled={disabled || working} onClick={preview}>
+          {working ? "Checking…" : "Review cleanup"}
+        </button>}
+    </div>
+    {!cleaned && plan && <div className={styles.rawTableToolbar}>
+      <strong>{imagingFileSize(plan.bytes)} recoverable · {plan.count} files</strong>
+      <button className={styles.secondaryButton} disabled={working} onClick={() => setPlan(null)}>Cancel</button>
+      <button className={styles.secondaryButton} style={{color:"#a52c2c"}} disabled={working || disabled} onClick={remove}>Delete intermediate files</button>
+    </div>}
+    {error && <div role="alert" className={styles.notice}>{error}</div>}
+  </section>;
 }
 
 function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bidsOutputDir }) {
