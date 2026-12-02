@@ -2581,17 +2581,33 @@ function IntermediateCleanup({ cleaned, disabled, onReload, onStateRefresh }) {
 
 function StorageEstimatePanel({ result }) {
   const e = result?.estimate;
+  const [openHelp, setOpenHelp] = useState(null);
+  const metrics = e ? [
+    ["final", "Final BIDS output", e.final_bytes, "Estimated storage for final exported images and sidecars. Based on uncompressed image dimensions and data types, assuming all selected acquisitions are exported."],
+    ["intermediate", "Intermediate files", e.derivatives_bytes, "Estimated combined storage for prepared, header-scrubbed and defaced NIfTI files retained during processing."],
+    ["working", "Working space + reserve", e.working_bytes + e.reserve_bytes, "Temporary processing allowance based on the largest acquisition, plus a 10% safety reserve (at least 1 GiB)."],
+    ["total", "Recommended free space", e.total_bytes, "Sum of final output, intermediate files, temporary working space and reserve. A conservative planning estimate, not a guaranteed requirement; existing reusable outputs are not deducted."],
+  ] : [];
   return <section className={styles.resourcePanel}>
     <h3>Estimated storage</h3>
-    {e ? <>
-      <div className={styles.resourceGrid}>
-        <div className={styles.resourceMetric}><span>Final BIDS output</span><strong>{imagingFileSize(e.final_bytes)}</strong></div>
-        <div className={styles.resourceMetric}><span>Intermediate files</span><strong>{imagingFileSize(e.derivatives_bytes)}</strong></div>
-        <div className={styles.resourceMetric}><span>Working space + reserve</span><strong>{imagingFileSize(e.working_bytes + e.reserve_bytes)}</strong></div>
-        <div className={styles.resourceMetric}><span>Recommended free space</span><strong>{imagingFileSize(e.total_bytes)}</strong></div>
-      </div>
-
-    </> : <span role="status">{result?.error || (result?.ok ? "No image acquisitions found." : "Calculating…")}</span>}
+    {e ? <div className={styles.resourceGrid}>
+      {metrics.map(([key, label, bytes, explanation]) => (
+        <div className={styles.resourceMetric} key={key}>
+          <div className={styles.estimateLabel}>
+            <span>{label}</span>
+            <button type="button" className={styles.estimateHelpButton}
+              aria-label={`About ${label}`} aria-expanded={openHelp === key}
+              aria-controls={`storage-help-${key}`}
+              onClick={() => setOpenHelp(current => current === key ? null : key)}
+              onKeyDown={event => { if (event.key === "Escape") setOpenHelp(null); }}>
+              <CircleHelp size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </div>
+          <strong>{imagingFileSize(bytes)}</strong>
+          <div id={`storage-help-${key}`} className={styles.estimateHelpText} hidden={openHelp !== key}>{explanation}</div>
+        </div>
+      ))}
+    </div> : <span role="status">{result?.error || (result?.ok ? "No image acquisitions found." : "Calculating…")}</span>}
   </section>;
 }
 
