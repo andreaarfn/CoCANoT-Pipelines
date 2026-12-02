@@ -3607,3 +3607,43 @@
 .shellTrack > div { height:100%; border-radius:4px; background:#5386b4; }
 .shellSetting { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
 .shellCard [role="alert"] { color:#93531c; font-weight:600; }
+
+
+/* Step 4: integrated volume navigation, not a warning banner. */
+.volumeNavigator {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  margin: 16px 0;
+  border: 1px solid #d5e2eb;
+  border-radius: 12px;
+  background: #f8fbfd;
+  color: #344d63;
+}
+.volumeHeading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.volumeHeading > div { display:grid; gap:4px; }
+.volumeHeading strong { font-size:15px; color:#244d70; }
+.volumeNavigator small { font-size:12px; color:#526c80; }
+.volumeReadout { text-align:right; font-variant-numeric:tabular-nums; }
+.volumeGroups { display:grid; gap:7px; }
+.volumeGroupButtons { display:flex; gap:8px; flex-wrap:wrap; }
+.volumeGroupButton {
+  display:grid; gap:3px; min-width:96px; padding:9px 13px; text-align:left;
+  background:white; border:1px solid #cddce7; border-radius:8px; color:#344d63; cursor:pointer;
+}
+.volumeGroupButton[aria-pressed="true"] { background:#e5f1fa; border-color:#367eae; box-shadow:inset 0 0 0 1px #367eae; color:#164e78; }
+.volumeGroupButton:hover:not(:disabled) { border-color:#367eae; }
+.volumeNavigation { display:grid; grid-template-columns:36px minmax(0,1fr) 36px; align-items:center; gap:10px; }
+.volumeNavigation > button { display:grid; place-items:center; height:36px; background:white; color:#28577b; border:1px solid #cddce7; border-radius:8px; cursor:pointer; }
+.volumeNavigation .sliderRow { margin:0; min-width:0; }
+.volumeWithinGroup { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.volumeWithinGroup > small { margin-right:auto; }
+.volumeWithinGroup > button { background:white; color:#28577b; border:1px solid #cddce7; border-radius:7px; padding:6px 10px; cursor:pointer; font-size:12px; }
+.volumeNavigator button:disabled { opacity:.45; cursor:not-allowed; }
+.volumeNavigator button:focus-visible { outline:2px solid #367eae; outline-offset:2px; }
+@media (max-width:600px) {
+  .volumeNavigator { padding:12px; }
+  .volumeReadout { text-align:left; }
+  .volumeNavigation .sliderRow { display:flex; flex-wrap:wrap; gap:5px; }
+  .volumeNavigation .sliderRow input { flex:1; min-width:70px; }
+}
