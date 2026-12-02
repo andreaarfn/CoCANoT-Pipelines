@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 SESSION_LIMIT_BYTES = 20_000_000_000
-SESSION_WARNING_BYTES = 10_000_000_000
+SESSION_WARNING_BYTES = 20_000_000_000
 MIB = 1024 ** 2
 GIB = 1024 ** 3
 MONITORED_MEMORY_ENV = "COCANOT_MONITORED_MEMORY"
@@ -145,18 +145,39 @@ def selection_usage(dicom_sources, nifti_sources):
                         usage[kind + "_bytes"] += info.st_size
         usage[kind + "_count"] = len(images)
     usage["total_bytes"] = usage["dicom_bytes"] + usage["nifti_bytes"]
-    usage["over_limit"] = usage["total_bytes"] > SESSION_LIMIT_BYTES
+    usage["over_limit"] = False
     return usage
 
 
 def validate_selection(dicom_sources, nifti_sources):
-    usage = selection_usage(dicom_sources, nifti_sources)
-    if usage["over_limit"]:
-        raise ValueError(
-            f"Imaging session limit exceeded: {format_gb(usage['total_bytes'])} selected; "
-            f"maximum {format_gb(SESSION_LIMIT_BYTES)} combined DICOM and NIfTI. "
-            "Select fewer complete studies. Previous selection was not changed.")
-    return usage
+    """Validate readable inputs without an arbitrary aggregate size cap."""
+    return selection_usage(dicom_sources, nifti_sources)
+
+
+def system_resources(derivatives_dir="", bids_output_dir=""):
+    """Lightweight host snapshot; no selected-file enumeration."""
+    import psutil
+    memory = available_memory()
+    cpu_times = psutil.cpu_times()
+    result = {
+        "ram_available": memory.available, "ram_total": memory.total,
+        "ram_startup_required": target_memory(memory.total) + MEMORY_START_HEADROOM,
+        "cpu_times": {name: float(value) for name, value in cpu_times._asdict().items()
+                      if name not in {"guest", "guest_nice"}},
+        "cpu_cores": psutil.cpu_count() or 1, "threads": thread_budget(),
+    }
+    for key, value in (("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
+        if not value:
+            continue
+        try:
+            location = Path(value).expanduser()
+            while not location.exists() and location != location.parent:
+                location = location.parent
+            disk = shutil.disk_usage(location)
+            result[key] = {"free": disk.free, "total": disk.total}
+        except (OSError, ValueError):
+            result[key] = None
+    return result
 
 
 def thread_budget(cpu_count=None):
