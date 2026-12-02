@@ -2869,12 +2869,40 @@ function ImagingReview({
                 <Slider label="Coronal Y" value={review.y} max={review.limits.y_max} onChange={value => move("y", value)} />
                 <Slider label="Axial Z" value={review.z} max={review.limits.z_max} onChange={value => move("z", value)} />
                 {review.is_4d && (
-                  <Slider
-                    label="4D volume"
-                    value={review.volume}
-                    max={review.limits.volume_max}
-                    onChange={value => move("volume", value)}
-                  />
+                  <>
+                    {review.diffusion && (
+                      <div className={styles.notice}>
+                        <strong>{review.diffusion.classification === "possible_diffusion" ? "Possible diffusion acquisition" : "Diffusion image (DWI)"}</strong>
+                        <p>Volume {review.volume + 1} of {review.limits.volume_max + 1}
+                          {review.diffusion.b_values?.[review.volume] != null
+                            ? ` · b = ${review.diffusion.b_values[review.volume]} s/mm²`
+                            : " · Validated b-values unavailable"}
+                        </p>
+                        {Boolean(review.diffusion.b0_indices?.length || review.diffusion.shells?.length) && (
+                          <label>
+                            Jump to b0 or detected b-value group{" "}
+                            <select value="" onChange={event => {
+                              if (event.target.value !== "") move("volume", Number(event.target.value));
+                            }}>
+                              <option value="">Choose a group</option>
+                              {Boolean(review.diffusion.b0_indices?.length) && (
+                                <option value={review.diffusion.b0_indices[0]}>b0 ({review.diffusion.b0_indices.length} volumes)</option>
+                              )}
+                              {(review.diffusion.shells ?? []).map((shell, index) => (
+                                <option key={index} value={shell.indices[0]}>b ≈ {shell.center} ({shell.count} volumes)</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    )}
+                    <Slider
+                      label={review.diffusion ? "Diffusion volume" : "4D volume"}
+                      value={review.volume}
+                      max={review.limits.volume_max}
+                      onChange={value => move("volume", value)}
+                    />
+                  </>
                 )}
 
 
