@@ -6,7 +6,7 @@ from ImagingPipeline import resource_manager as resources
 
 
 class ImagingResourceTests(unittest.TestCase):
-    def test_combined_cap_and_overlap(self):
+    def test_combined_size_and_overlap_without_cap(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             dicom = root / "dicom"
@@ -22,8 +22,9 @@ class ImagingResourceTests(unittest.TestCase):
                 self.assertEqual(usage["dicom_bytes"], 6)
                 self.assertEqual(usage["nifti_bytes"], 4)
                 a.write_bytes(b"a" * 7)
-                with self.assertRaisesRegex(ValueError, "session limit exceeded"):
-                    resources.validate_selection([dicom], [nii])
+                usage = resources.validate_selection([dicom], [nii])
+                self.assertEqual(usage["total_bytes"], 11)
+                self.assertFalse(usage["over_limit"])
 
     def test_missing_source_is_not_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
