@@ -2584,7 +2584,7 @@ function StorageEstimatePanel({ result }) {
   const [openHelp, setOpenHelp] = useState(null);
   const metrics = e ? [
     ["final", "Final BIDS output", e.final_bytes, "Estimated storage for final exported images and sidecars. Based on uncompressed image dimensions and data types, assuming all selected acquisitions are exported."],
-    ["intermediate", "Intermediate files", e.derivatives_bytes, "Estimated combined storage for prepared, header-scrubbed and defaced NIfTI files retained during processing."],
+    ["intermediate", "Intermediate files", e.derivatives_bytes, "Estimated combined storage for prepared, header-scrubbed and defaced NIfTI files retained during processing. Eligible intermediate files can be deleted in Step 5 after successful export and verification, using the cleanup option."],
     ["working", "Working space + reserve", e.working_bytes + e.reserve_bytes, "Temporary processing allowance based on the largest acquisition, plus a 10% safety reserve (at least 1 GiB)."],
     ["total", "Recommended free space", e.total_bytes, "Sum of final output, intermediate files, temporary working space and reserve. A conservative planning estimate, not a guaranteed requirement; existing reusable outputs are not deducted."],
   ] : [];
