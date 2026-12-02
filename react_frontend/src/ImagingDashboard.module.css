@@ -3668,3 +3668,15 @@
   .volumeTimeline { gap:1px; }
   .volumeWithinGroup > div { flex-basis:100%; }
 }
+
+
+/* Keep b0 visually distinct from weighted shells throughout the navigator. */
+.volumeGroupButton[data-baseline="true"]:hover:not(:disabled) {
+  border-color: #d97706;
+}
+.volumeGroupButton[data-baseline="true"][aria-pressed="true"] {
+  background: #fff3e6;
+  border-color: #d97706;
+  box-shadow: inset 0 0 0 1px #d97706;
+  color: #344d63;
+}
