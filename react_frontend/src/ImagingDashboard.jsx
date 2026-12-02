@@ -1183,13 +1183,7 @@ export default function ImagingDashboard({
         )}
       </section>
 
-      <div className={styles.supportBar}>
-        <div className={styles.supportMessage}>
-          <span className={styles.supportBulb}><CircleHelp size={18} strokeWidth={1.9} /></span>
-          <strong>Need help?</strong>
-          <span>Review the imaging workflow guidance or contact your CoCANoT support team.</span>
-        </div>
-      </div>
+
     </Shell>
   );
 }
