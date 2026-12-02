@@ -760,10 +760,7 @@ export default function ImagingDashboard({
         <header className={styles.homeHeading}>
           <span>IMAGING PIPELINE</span>
           <h1>Prepare imaging data for research use</h1>
-          <p>
-            Convert DICOM to NIfTI, prepare existing NIfTI inputs, scrub headers,
-            deface images, review the results, and convert accepted files to BIDS.
-          </p>
+
         </header>
 
         {completionNotice && (
@@ -771,9 +768,7 @@ export default function ImagingDashboard({
             <CheckCircle2 size={22} strokeWidth={2} />
             <div>
               <strong>Imaging workflow complete</strong>
-              <span>
-                De-identification review, metadata validation, and BIDS export completed successfully.
-              </span>
+
             </div>
           </section>
         )}
@@ -782,13 +777,13 @@ export default function ImagingDashboard({
           <button onClick={showImagingProcessing}>
             <Images size={28} />
             <strong>Process imaging data</strong>
-            <span>Open the complete five-step Imaging DeID workflow.</span>
+
           </button>
 
           <button onClick={onPatientReview}>
             <Database size={28} />
             <strong>Review patient data</strong>
-            <span>Review locally stored imaging and metadata records by patient.</span>
+
           </button>
         </div>
       </div>
@@ -856,7 +851,7 @@ export default function ImagingDashboard({
       onHome={onHome}
       onProcessImaging={showImagingProcessing}
       onPatientReview={onPatientReview}
-      subtitle="De-identify and prepare MRI or CT data for CoCANoT. Follow the steps below to select your data, run the de-identification pipeline, and export BIDS-formatted output."
+
     >
       <WorkflowStepper current={openSection} completed={workflowCompletion} />
 
@@ -864,7 +859,7 @@ export default function ImagingDashboard({
         number={1}
         complete={workflowCompletion[1]}
         title="Select imaging data"
-        subtitle="DICOM and NIfTI"
+
         open={openSection === 1}
         onToggle={() => setOpenSection(1)}
       >
@@ -942,13 +937,13 @@ export default function ImagingDashboard({
         number={2}
         complete={workflowCompletion[2]}
         title="Set output folders"
-        subtitle="Choose where to save processed files. A derivatives folder is required before processing can begin."
+
         open={openSection === 2}
         onToggle={() => setOpenSection(2)}
       >
         <div className={styles.outputCardGrid}>
           <FolderField
-            label="Derivatives output folder"
+            label="Derivatives folder (intermediate files)"
             value={derivativesDir}
             onChange={value => {
               outputSettingsDirtyRef.current = true;
@@ -958,13 +953,10 @@ export default function ImagingDashboard({
             disabled={busy}
           />
 
-          <div className={styles.infoStrip}>
-            The derivatives folder will contain converted_nifti, scrubbed_header,
-            scrubbed_defaced, logs, and imaging_review_state.json.
-          </div>
+
 
           <FolderField
-            label="Final output folder"
+            label="Final BIDS output folder"
             value={bidsOutputDir}
             onChange={value => {
               outputSettingsDirtyRef.current = true;
@@ -974,10 +966,7 @@ export default function ImagingDashboard({
             disabled={busy}
           />
 
-          <div className={styles.infoStrip}>
-            The final de-identified file and associated metadata will be stored here
-            in a BIDS-compatible format.
-          </div>
+
         </div>
 
         <ImagingResourcePanel resources={resources} disksOnly derivativesDir={derivativesDir} bidsOutputDir={bidsOutputDir} />
@@ -1004,7 +993,7 @@ export default function ImagingDashboard({
         number={3}
         complete={workflowCompletion[3]}
         title="Process imaging data"
-        subtitle="Prepare, scrub, optionally correct diffusion images, and deface the selected imaging data."
+
         open={openSection === 3}
         onToggle={() => setOpenSection(3)}
       >
@@ -1024,7 +1013,7 @@ export default function ImagingDashboard({
           <ProcessAction
             step="3A"
             title="Prepare NIfTI"
-            description="Convert selected DICOM inputs and stage existing NIfTI files."
+            description="Convert DICOM; stage existing NIfTI."
             state={processStages.prepare}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2]}
             onClick={() => runOperation("prepare")}
@@ -1033,7 +1022,7 @@ export default function ImagingDashboard({
           <ProcessAction
             step="3B"
             title="Scrub Headers"
-            description="Remove identifying values from staged NIfTI headers."
+            description="Remove identifying header values."
             state={processStages.scrub}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.prepare !== "complete"}
             onClick={() => runOperation("scrub")}
@@ -1042,7 +1031,7 @@ export default function ImagingDashboard({
           <ProcessAction
             step="3C"
             title="Deface"
-            description="Create defaced copies for imaging review. Verified existing outputs are skipped unless overwrite is enabled."
+            description="Remove facial features where applicable."
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
@@ -1098,13 +1087,13 @@ export default function ImagingDashboard({
         number={4}
         complete={workflowCompletion[4]}
         title="Review de-identification"
-        subtitle="Compare the original and defaced images, then accept, replace, hold, or reject each image."
+
         open={openSection === 4}
         onToggle={() => setOpenSection(4)}
       >
         <WorkflowStatusCard
           title="Review processed images"
-          description="Inspect the scrubbed headers and compare the original and defaced images before deciding which files can continue."
+
           state={processStages.review}
         />
 
@@ -1130,13 +1119,13 @@ export default function ImagingDashboard({
         number={5}
         complete={workflowCompletion[5]}
         title="Metadata & BIDS"
-        subtitle="Add imaging metadata and create the final BIDS-compatible output."
+
         open={openSection === 5}
         onToggle={() => setOpenSection(5)}
       >
         <WorkflowStatusCard
           title="Complete metadata and export"
-          description="Continue with images accepted during review, complete the dictionary-driven Imaging metadata, check for existing exports, and create the final BIDS-compatible output."
+
           state={processStages.metadata_bids}
         />
 
@@ -1161,7 +1150,7 @@ export default function ImagingDashboard({
       <ImagingResourcePanel resources={resources} />
       <section className={styles.statusPanel}>
         <div className={styles.statusHeader}>
-          <div><strong>Pipeline Log</strong><span>Workflow processing and troubleshooting</span></div>
+          <div><strong>Pipeline Log</strong></div>
           <div className={styles.globalLogActions}>
             {globalLogOpen && (
               <button type="button" className={styles.logToggle}
@@ -1258,7 +1247,7 @@ function WorkflowSection({
         </div>
         <div className={styles.sectionTitleBlock}>
           <strong>{title}</strong>
-          <span>{subtitle}</span>
+          {subtitle && <span>{subtitle}</span>}
         </div>
 
         {!open && (
@@ -1390,7 +1379,7 @@ function WorkflowStatusCard({ title, description, state = "not_started" }) {
             {stateLabel}
           </span>
         </div>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
     </div>
   );
@@ -1974,7 +1963,7 @@ function ImagingBidsStep({
       <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Metadata & BIDS"
-        description="Complete the imaging metadata, confirm the included images, and create the final BIDS-compatible output."
+
         state={stageState}
       />
       {(bidsState?.intermediates_cleaned || (records.length > 0 && exportedCount === records.length)) &&
@@ -1982,12 +1971,9 @@ function ImagingBidsStep({
       <section className={styles.card}>
         <div className={styles.bidsHeading}>
           <div>
-            <span className={styles.eyebrow}>Step 5</span>
+
             <h2>Imaging Metadata & BIDS Review</h2>
-            <p className={styles.muted}>
-              CoCANoT fields come from the active Imaging metadata dictionary.
-              Project and Session ID are used for BIDS dataset organization.
-            </p>
+
 
             <p className={styles.databaseStatus}>
               Local metadata database:{" "}
@@ -2117,14 +2103,10 @@ function ImagingBidsStep({
               <div>
                 <strong>
                   {active.record_state === "completed_recorded"
-                    ? "Completed BIDS output and CoCANoT record detected"
-                    : "Processed BIDS output detected without a CoCANoT record"}
+                    ? "Exported"
+                    : "BIDS output exists; database record missing"}
                 </strong>
-                <p>
-                  {active.record_state === "completed_recorded"
-                    ? "Step 5 was completed and the matching Imaging record is still present in the local CoCANoT database."
-                    : "The processed BIDS files are still present in the final output folder, but the matching Imaging record is no longer present in the local CoCANoT database. Metadata stored with the existing output has been preloaded below so the record can be recreated without starting from scratch."}
-                </p>
+                {active.record_state !== "completed_recorded" && <p>Saved export metadata is preloaded to recreate the missing record.</p>}
               </div>
 
               <div className={styles.existingExportDetails}>
@@ -2140,10 +2122,7 @@ function ImagingBidsStep({
             className={styles.card}
           >
             <h3>CoCANoT Imaging Metadata</h3>
-            <p className={styles.helpText}>
-              Requiredness, input type, allowed values, conditional fields, prompts,
-              and help text come from the active machine-readable dictionary.
-            </p>
+
 
             <div className={styles.metadataForm}>
               {rules
@@ -2162,10 +2141,7 @@ function ImagingBidsStep({
           <section className={styles.card}>
             <h3>Linked acquisition metadata (JSON)</h3>
             <p className={styles.helpText}>
-              {active.sidecar_source_name || "CoCANoT-generated NIfTI sidecar"}.
-              Review and edit the scrubbed acquisition metadata for this image.
-              Files uploaded without a JSON sidecar receive a generated JSON during header scrubbing.
-              The original source file is never modified. Check for identifying information before exporting.
+              {active.sidecar_source_name || "CoCANoT-generated NIfTI sidecar"} · Check for identifying information before export.
             </p>
             <textarea
               aria-label="Linked acquisition JSON metadata"
@@ -2208,8 +2184,7 @@ function ImagingBidsStep({
             </div>
 
             <p className={styles.helpText}>
-              Project is required. Project Description and Session ID are optional.
-              The BIDS subject label is derived from CoCANoT Patient ID.
+              BIDS subject label is derived from CoCANoT Patient ID.
             </p>
           </section>
 
@@ -2261,8 +2236,7 @@ function ImagingBidsStep({
           <div className={styles.confirmModal}>
             <h3>Confirm Imaging Metadata</h3>
             <p>
-              Confirm the included images below. Conversion will write the Imaging
-              manifest and launch the existing NIfTI-to-BIDS converter.
+              Confirm the images to export.
             </p>
 
             <div className={styles.confirmList}>
@@ -2955,7 +2929,7 @@ function ImagingReview({
       <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Review de-identification"
-        description="Review each image and choose whether to accept it, replace it, place it on hold, or exclude it."
+
         state={stageState}
       />
       <div className={styles.reviewLayout}>
@@ -2998,7 +2972,7 @@ function ImagingReview({
             <>
               <section className={styles.card}>
                 <h3>Raw header versus scrubbed header</h3>
-                <p role="alert" className={styles.headerEditNotice}><strong>NIfTI Header Editing — Caution.</strong> Editing NIfTI header values can affect image integrity. Only modify values you understand and have verified are appropriate. Incorrect changes may corrupt the image or alter its scientific interpretation.</p>
+                <p role="alert" className={styles.headerEditNotice}><strong>Caution:</strong> Incorrect header edits may compromise image integrity or scientific interpretation. Verify values before editing.</p>
                 <div className={styles.headerTableWrap}>
                   <table className={styles.table}>
                     <thead>
@@ -3017,7 +2991,7 @@ function ImagingReview({
                           <td>{row.field}</td>
                           <td>{row.raw}</td>
                           <td>{row.review_override != null ? <><strong>{row.review_override}</strong> <small>(header annotation; file unchanged)</small></> : row.scrubbed}</td>
-                          
+
                         </tr>
                       ))}
                     </tbody>
@@ -3057,18 +3031,18 @@ function ImagingReview({
                   </div>
                   {review.header_rows.find(row => row.field === editField)?.review_only && (
                     <p className={styles.headerEditNotice}>
-                      <strong>Derived property.</strong> This value is calculated from other image information and cannot be edited independently. Select an actual NIfTI header field to attempt a validated edit.
+                      <strong>Derived property:</strong> Calculated from other header values; not independently editable.
                     </p>
                   )}
                 </div>
               </section>
 
               <section className={styles.card}>
-                <h3>Interactive raw versus defaced image review</h3>
+                <h3>Raw versus defaced images</h3>
                 {review.spatial_warnings?.some(warning => !warning.includes("oblique acquisition")) && (
                   <div role="alert" className={styles.orientationWarning}>
                     <strong>Spatial orientation needs review</strong>
-                    <p>CoCANoT found a specific issue in the NIfTI spatial header:</p>
+
                     {review.spatial_warnings.filter(warning => !warning.includes("oblique acquisition")).map((warning, index) => (
                       <p key={index}>
                         {warning}
@@ -3085,14 +3059,10 @@ function ImagingReview({
                 {review.spatial_warnings?.some(warning => warning.includes("oblique acquisition")) ? (
                   <div className={styles.notice} role="note">
                     <strong>Oblique acquisition detected</strong>
-                    <p>At least one image axis aligns less than 98% (0.98) with its nearest anatomical axis, equivalent to a tilt greater than approximately 11.5°. This may be intentional rather than an error. CoCANoT uses the NIfTI spatial coordinates and interpolation to show straight axial, coronal, and sagittal cuts. Interpolation estimates intensities where a viewing plane passes between the original voxels. Only the image displayed in the preview is resampled; the original image and its header are unchanged.</p>
+                    <p>Image axis alignment is below 98% (approximately 11.5° from the nearest anatomical axis). This may be intentional. Only the preview is resampled.</p>
                   </div>
-                ) : (
-                  <div className={styles.notice} role="note">
-                    <strong>How CoCANoT displays anatomical slices</strong>
-                    <p>CoCANoT uses the NIfTI spatial coordinates to show axial, coronal, and sagittal cuts. Interpolation is used when a viewing plane passes between the original voxel centers, estimating intensities from neighboring voxels. Only the image displayed in the preview is resampled; the original image and its header are unchanged.</p>
-                  </div>
-                )}
+                ) : null}
+                <p className={styles.mutedSmall}>Slice interpolation, rotation, flips and direction labels affect the preview only.</p>
                 {review.is_4d && (
                   <VolumeReviewControls
                     key={selectedId}
@@ -3142,9 +3112,7 @@ function ImagingReview({
           <div className={styles.modal}>
             <h3>Defacing Rejected</h3>
             <p>
-              Choose what should happen to this image. This decision completes review for the image.
-              Rejected or on-hold images will not be included in the Step 5 export,
-              but you can proceed to Step 5 once every image has a review decision.
+              Rejected and on-hold images are excluded from export.
             </p>
             <button className={styles.primaryButton} onClick={chooseExternalReplacement}>Upload Replacement</button>
             <button className={styles.secondaryButton} onClick={() => setStatus("On Hold - Needs Defaced Replacement")}>Put on Hold</button>
@@ -3201,7 +3169,7 @@ function ImageView({ label, src, automaticLabels, edits, onEdit }) {
           <button type="button" title="Reset display orientation" onClick={() => onEdit({ rotation: 0, flipHorizontal: false, flipVertical: false })}>Reset</button>
           <button type="button" onClick={() => setEditingLabels(current => !current)}>{editingLabels ? "Done" : "Edit direction labels"}</button>
         </div>
-        <small>Display adjustments are for review only and do not modify the stored NIfTI.</small>
+
         {editingLabels && (
           <div className={styles.orientationEditor}>
             {EDGE_NAMES.map(edge => (
