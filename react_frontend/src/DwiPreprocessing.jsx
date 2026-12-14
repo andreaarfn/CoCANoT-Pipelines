@@ -12,6 +12,15 @@ function check(result) {
   }
   return result;
 }
+function GroupAcquisitions({sources,rows}) {
+  return <details className={styles.dwiGroupAcquisitions}>
+    <summary>{sources.length} acquisition{sources.length===1?"":"s"}</summary>
+    {sources.length===0?<span className={styles.dwiOptional}>No acquisitions assigned</span>:<ul>{sources.map(key=>{
+      const row=rows?.find(item=>item.value===key);
+      return <li key={key}><span title={key}>{name(key)}</span>{row&&<small>{[row.volumes!=null?row.volumes+" volumes":null,row.phase_encoding].filter(Boolean).join(" · ")}</small>}</li>;
+    })}</ul>}
+  </details>;
+}
 function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidated,onChoiceChange}) {
   const [expanded,setExpanded]=useState(!group.complete);
   const dwiComplete=group.complete;
@@ -92,7 +101,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
       <button type="button" className={styles.secondaryButton} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>} Group {group.number}</button>
       <span className={styles.dwiOptional}>{dwiComplete?"Complete":group.jobId?(busy?"Processing":"Check Pipeline Log / retry"):result?.status==="configuration_only"||result?.status==="header_and_gradients_validated"?"Validated":"Not configured"}</span>
     </div>
-    <div className={styles.dwiGroupSummary}>{group.sources.map(key=>name(key)).join(" · ")}</div>
+    <GroupAcquisitions sources={group.sources} rows={rows}/>
     <div hidden={!expanded}>
     {dwiComplete?<div className={styles.dwiFormFooter}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={onDwiInvalidated}>Reconfigure</button></div>:<div className={styles.dwiGroupContent}>
     <label className={styles.metadataField}><span>Workflow</span><select disabled={disabled} value={choice} onChange={e=>onChoiceChange(e.target.value)}><option value="">Select workflow</option><option value="local">Preprocess on CoCANoT</option><option value="import">Import preprocessed DWI</option></select></label>
@@ -210,10 +219,10 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
           <div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Acquisition</th><th>Volumes</th><th>Phase encoding</th><th>Readout (s)</th><th>Group</th></tr></thead><tbody>
           {visible.map(row=><tr key={row.value}><td title={row.value}>{name(row.value)}</td><td>{row.volumes??"—"}</td><td>{row.phase_encoding??"—"}</td><td>{row.readout_time??"—"}</td><td><select aria-label={"Group for "+name(row.value)} disabled={busy||loading||groups.some(g=>g.sources.includes(row.value)&&g.jobId)} value={groups.find(g=>g.sources.includes(row.value))?.id||""} onChange={e=>assign(row.value,e.target.value)}><option value="">Unassigned</option>{groups.map((g,i)=><option key={g.id} value={g.id} disabled={!!g.jobId}>Group {i+1}</option>)}</select></td></tr>)}
           {!visible.length&&<tr><td colSpan={5}>{loading?"Loading acquisitions…":"No acquisitions available"}</td></tr>}</tbody></table></div>
-          {groups.map((g,i)=><div className={styles.dwiForm} key={g.id}><div className={styles.dwiPanelHeading}><strong>Group {i+1} · {g.sources.length} acquisitions</strong><button type="button" className={styles.secondaryButton} disabled={busy||!!g.jobId} onClick={()=>onGroupRemove(g.id)}>Remove</button></div><label className={styles.checkbox}><input type="checkbox" disabled={busy||!g.sources.length||!!g.jobId} checked={!!g.confirmed} onChange={e=>onGroupUpdate(g.id,{confirmed:e.target.checked})}/> Same patient and imaging session confirmed</label></div>)}
+          {groups.map((g,i)=><div className={styles.dwiForm} key={g.id}><div className={styles.dwiPanelHeading}><strong>Group {i+1}</strong><button type="button" className={styles.secondaryButton} disabled={busy||!!g.jobId} onClick={()=>onGroupRemove(g.id)}>Remove</button></div><GroupAcquisitions sources={g.sources} rows={rows}/><label className={styles.checkbox}><input type="checkbox" disabled={busy||!g.sources.length||!!g.jobId} checked={!!g.confirmed} onChange={e=>onGroupUpdate(g.id,{confirmed:e.target.checked})}/> Same patient and imaging session confirmed</label></div>)}
           {error&&<div className={styles.problemBox}>{error}</div>}
           <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={busy||loading||!canConfirm} onClick={()=>setEditing(false)}>Confirm groups</button></div>
-        </div>:<div className={styles.dwiGroupContent}>{groups.map((g,i)=><div key={g.id} className={styles.dwiGroupSummary}>Group {i+1} · {g.sources.map(name).join(" · ")}</div>)}</div>}
+        </div>:<div className={styles.dwiGroupContent}>{groups.map((g,i)=><div key={g.id} className={styles.dwiGroupSummary}><strong>Group {i+1}</strong><GroupAcquisitions sources={g.sources} rows={rows}/></div>)}</div>}
         <div hidden={editing} className={styles.dwiGroupContent}><h4>2. Preprocessing</h4>
         {groups.filter(g=>g.confirmed).map((group)=><DwiGroup key={selectionKey+":"+group.id+":"+(group.revision||0)+":"+group.choice} rows={rows} scrubReady={scrubReady} busy={busy||editing} choice={group.choice} group={{...group,number:groups.indexOf(group)+1}} onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})} onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})} onChoiceChange={choice=>onGroupUpdate(group.id,{choice,jobId:"",complete:false})}/>)}
         <span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete{dwiComplete?"":" · Step 3D locked"}</span></div>
