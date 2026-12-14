@@ -13,10 +13,10 @@ function check(result) {
   }
   return result;
 }
-export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
+export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,choice,onChoiceChange,onDwiStarted,onDwiInvalidated,dwiComplete}) {
   const [expanded,setExpanded]=useState(false);
   const [rows,setRows]=useState(null);
-  const [choice,setChoice]=useState("skip");
+  const setChoice=onChoiceChange;
   const [primary,setPrimary]=useState("");
   const [method,setMethod]=useState("eddy_only");
   const [reverse,setReverse]=useState("");
@@ -39,7 +39,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
   const [experimental,setExperimental]=useState(false);
   const planPayload=()=>({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells});
   async function start(kind){
-    await run(()=>api().imaging_dwi_start({kind,experimental_confirmed:experimental,plan:planPayload(),files:{...files,originals}}),value=>{setResult({status:"started",job_id:value.job_id});setExperimental(false);});
+    await run(()=>api().imaging_dwi_start({kind,experimental_confirmed:experimental,plan:planPayload(),files:{...files,originals}}),value=>{setResult({status:"started",job_id:value.job_id});onDwiStarted(value.job_id);setExperimental(false);});
   }
   const toggleHelp = key => setHelp(old=>old===key?"":key);
   const generation=useRef(0);
@@ -47,11 +47,12 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
   useEffect(()=>{
     generation.current++;
     setScanRetry(0);setScanDeferred(false);setScanFailed(false);
-    setRows(null);setPrimary("");setReverse("");setResult(null);setOriginals([]);setFiles({});setError("");setChoice("skip");
+    setRows(null);setPrimary("");setReverse("");setResult(null);setOriginals([]);setFiles({});setError("");
   },[selectionKey,ready]);
   async function run(action,commit,{isScan=false}={}) {
     if(request.current)return;
     request.current=true;setPending(true);setError("");setResult(null);
+    if (!isScan) onDwiInvalidated();
     const current=generation.current;
     try{
       let value;
@@ -101,6 +102,14 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
     });
   }
   const disabled=busy||pending;
+  const configurationKey=JSON.stringify([choice,primary,method,reverse,confirmReverse,confirmJoint,shellMode,shellRange,confirmShells,files,originals]);
+  const previousConfiguration=useRef(configurationKey);
+  useEffect(()=>{
+    if(previousConfiguration.current!==configurationKey){
+      previousConfiguration.current=configurationKey;
+      if(dwiComplete)onDwiInvalidated();
+    }
+  },[configurationKey,dwiComplete]);
   if(!ready)return <section className={styles.dwiWorkspace}><div className={styles.dwiPanelHeading}><h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3><span className={styles.dwiOptional}>Available after Step 3A</span></div></section>;
   return <section className={styles.dwiWorkspace}>
     <div className={styles.dwiPanelHeading}>
@@ -194,7 +203,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
       <label className={styles.checkbox}><input type="checkbox" checked={experimental} disabled={disabled} onChange={e=>setExperimental(e.target.checked)}/> I confirm experimental processing.</label>
       <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||!experimental||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
     </div>}
-    {result?.status==="started"&&<div className={styles.infoStrip}>Processing started. See Pipeline Log; completed derivatives appear in review.</div>}
+    {dwiComplete?<div className={styles.infoStrip} role="status">Step 3C complete. Step 3D is available once its other prerequisites are met.</div>:choice!=="skip"&&<div className={styles.infoStrip} role="status">Step 3D is locked until this DWI job completes successfully. {result?.status==="started"?"See Pipeline Log for progress.":""}</div>}
     {error&&<div className={styles.problemBox} role="alert">{error}</div>}
     </div>}
     </div>

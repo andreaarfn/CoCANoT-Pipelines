@@ -96,6 +96,33 @@ export default function ImagingDashboard({
     metadata_bids: "not_started",
   });
   const [activeOperation, setActiveOperation] = useState("");
+  const [dwiGate, setDwiGate] = useState({key:"", choice:"skip", jobId:"", complete:false});
+  const dwiSelectionKey = JSON.stringify([dicomSources,niftiSources,derivativesDir,bidsOutputDir,selectionUsage?.total_bytes]);
+  const currentDwi = dwiGate.key === dwiSelectionKey ? dwiGate : {choice:"skip",jobId:"",complete:false};
+  const dwiBlocked = currentDwi.choice !== "skip" && !currentDwi.complete;
+  function updateDwiGate(change) {
+    setDwiGate(old => ({...(old.key === dwiSelectionKey ? old : {choice:"skip",jobId:"",complete:false}), key:dwiSelectionKey, ...change}));
+  }
+  useEffect(() => {
+    if (!currentDwi.jobId || currentDwi.complete || busy || selecting) return;
+    let cancelled = false;
+    let pending = false;
+    async function verify() {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await api()?.imaging_dwi_jobs?.();
+        const job = result?.jobs?.find(item => item.id === currentDwi.jobId);
+        if (!cancelled && ["pending_review","accepted","exported"].includes(job?.status)) {
+          setDwiGate(old => old.key === dwiSelectionKey && old.jobId === currentDwi.jobId ? {...old,complete:true} : old);
+        }
+      } catch { /* Retry when the imaging bridge is idle. */ }
+      finally { pending = false; }
+    }
+    void verify();
+    const timer = window.setInterval(verify, 1500);
+    return () => {cancelled = true; window.clearInterval(timer);};
+  }, [dwiSelectionKey,currentDwi.jobId,currentDwi.complete,busy,selecting]);
   const [awareness, setAwareness] = useState({ source: "unavailable", note: "" });
   const [completionNotice, setCompletionNotice] = useState(false);
   const outputSettingsDirtyRef = useRef(false);
@@ -552,6 +579,10 @@ export default function ImagingDashboard({
     }
 
     if (busy || selectingRef.current || commandPendingRef.current) return;
+    if (operation === "deface" && dwiBlocked) {
+      setStatus("Complete Step 3C DWI preprocessing or select Skip preprocessing before defacing.");
+      return;
+    }
     if (!dicomSources.length && !niftiSources.length) {
       setOpenSection(1);
       setStatus("Select imaging files in Step 1 before processing.");
@@ -1035,16 +1066,20 @@ export default function ImagingDashboard({
 
         <DwiPreprocessing ready={processStages.prepare === "complete" && !selectionBlocked}
           scrubReady={processStages.scrub === "complete"}
-          busy={busy || selecting} selectionKey={JSON.stringify([dicomSources,niftiSources,derivativesDir,selectionUsage?.total_bytes])} />
+          busy={busy || selecting} selectionKey={dwiSelectionKey}
+          choice={currentDwi.choice} onChoiceChange={choice=>updateDwiGate({choice,jobId:"",complete:false})}
+          onDwiStarted={jobId=>updateDwiGate({jobId,complete:false})}
+          onDwiInvalidated={()=>updateDwiGate({jobId:"",complete:false})}
+          dwiComplete={currentDwi.complete} />
 
         <div className={styles.processGrid}>
           <ProcessAction
             step="3D"
             title="Deface"
-            description="Deface original acquisitions. Preprocessed derivatives are defaced separately during Step 3C."
+            description={dwiBlocked ? "Complete Step 3C DWI preprocessing (or select Skip preprocessing) before defacing." : "Deface original acquisitions. Preprocessed derivatives are defaced separately during Step 3C."}
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface}
-            disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
+            disabled={dwiBlocked || busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
           />
         </div>
