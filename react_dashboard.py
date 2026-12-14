@@ -4266,9 +4266,10 @@ class CoCANoTAPI:
         if not np.isfinite(fraction):
             raise ValueError("Invalid slice.")
         def preview(image, index):
-            canonical = nib.as_closest_canonical(image)
+            single = nib.Nifti1Image(np.asarray(image.dataobj[...,index] if len(image.shape)==4 else image.dataobj,dtype=np.float32),image.affine)
+            canonical = nib.as_closest_canonical(single)
             z = round((canonical.shape[2]-1)*fraction)
-            data = np.asarray(canonical.dataobj[:,:,z,index] if len(canonical.shape)==4 else canonical.dataobj[:,:,z],dtype=float)
+            data = np.asarray(canonical.dataobj[:,:,z],dtype=float)
             finite = data[np.isfinite(data)]
             lo,hi = np.percentile(finite,[1,99]) if finite.size else (0,1)
             pixels = np.nan_to_num(np.clip((data-lo)/max(float(hi-lo),1e-8),0,1))
@@ -4304,6 +4305,76 @@ class CoCANoTAPI:
         manifest["status"] = "accepted" if manifest["privacy_approved"] and manifest["qc_approved"] else "pending_review"
         atomic_json(job/"manifest.json",manifest)
         return {"status":manifest["status"]}
+
+    @_imaging_serialized(idle=True, starting=True)
+    def imaging_dwi_export(self, job_id):
+        from ImagingPipeline.scripts.dwi_workspace import job_path,verify_job,atomic_json,digest
+        from ImagingPipeline.scripts.dwi_correction import contained,companion
+        import tempfile
+        config = load_imaging_config()
+        job = job_path(self._dwi_workspace_root(),job_id)
+        manifest, files = verify_job(job)
+        if manifest.get("status") != "accepted" or not manifest.get("privacy_approved") or not manifest.get("qc_approved"):
+            raise ValueError("Approve both derivative reviews before export.")
+        if not manifest.get("sources"):
+            raise ValueError("Standalone derivative export requires a patient identity workflow; associate original acquisitions first.")
+        stages = self._imaging_stage_paths(config)
+        for key, hashes in manifest["source_hashes"].items():
+            source = contained(stages["converted"],key)
+            for ext, expected in hashes.items():
+                if digest(source if ext=="image" else companion(source,ext)) != expected:
+                    raise ValueError("Original acquisition changed since preprocessing.")
+        records = {r["source_key"]:r for r in self.imaging_bids_get_state().get("records",[])}
+        output = config.imaging.bids_output_dir.resolve()
+        originals = []
+        for key in manifest["source_hashes"]:
+            record = records.get(key)
+            if not record or record.get("record_state") != "completed_recorded":
+                raise ValueError("Export and verify all original acquisitions and correction references first.")
+            original = Path(record["existing_export"]["nifti_path"]).resolve()
+            if not original.is_relative_to(output) or not original.is_file():
+                raise ValueError("Original BIDS export is unavailable.")
+            originals.append(original)
+        project = output / originals[0].relative_to(output).parts[0]
+        def entities(path):
+            parts = path.relative_to(project).parts
+            subject = next((v for v in parts if v.startswith("sub-")),None)
+            session = next((v for v in parts if v.startswith("ses-")),None)
+            return subject,session
+        subject,session = entities(originals[0])
+        if not subject or any(not p.is_relative_to(project) or entities(p)!=(subject,session) for p in originals):
+            raise ValueError("Original exports must belong to the same project, subject and session.")
+        parent = project/"derivatives"
+        parent.mkdir(exist_ok=True)
+        destination = parent/("cocanot-dwi-"+job_id)
+        if destination.exists():
+            raise ValueError("Derivative export already exists. No overwrite is allowed.")
+        require_disk(parent,sum(p.stat().st_size for p in files.values()))
+        with tempfile.TemporaryDirectory(prefix=".dwi-export-",dir=parent) as temp:
+            staged = Path(temp)/"dataset"
+            directory = staged/subject
+            if session:
+                directory /= session
+            directory /= "dwi"
+            directory.mkdir(parents=True)
+            stem = subject+("_"+session if session else "")+"_desc-preproc_dwi"
+            image = directory/(stem+".nii.gz")
+            for key,path in files.items():
+                target = image if key=="image" else directory/(stem+"."+key)
+                shutil.copyfile(path,target)
+                if digest(target)!=manifest["hashes"][key]:
+                    raise ValueError("Export verification failed.")
+            atomic_json(directory/(stem+".json"),{"Sources":["bids:raw:"+p.relative_to(project).as_posix() for p in originals],
+                "CoCANoTDiffusionCorrection":manifest["method"],"Defaced":True,"PHIScrubbed":True,
+                "ExperimentalPreprocessing":True,"PrivacyReviewApproved":True,"PreprocessingReviewApproved":True})
+            atomic_json(staged/"dataset_description.json",{"Name":"CoCANoT diffusion preprocessing","BIDSVersion":"1.11.1",
+                "DatasetType":"derivative","GeneratedBy":[{"Name":"CoCANoT"}],"DatasetLinks":{"raw":"../.."}})
+            final_relative = image.relative_to(staged)
+            staged.rename(destination)
+        manifest["status"]="exported"
+        manifest["exported_image"]=str(destination/final_relative)
+        atomic_json(job/"manifest.json",manifest)
+        return {"status":"exported","file_name":final_relative.name}
 
     @_imaging_serialized(idle=True)
     def imaging_get_storage_estimate(self):
