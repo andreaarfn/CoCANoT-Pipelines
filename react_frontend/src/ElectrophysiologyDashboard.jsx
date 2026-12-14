@@ -1249,6 +1249,8 @@ export default function ElectrophysiologyDashboard({
 
         </div>
 
+        {includedCount > 0 && <EphysStorageEstimate records={records} />}
+
         <div className={styles.sectionFooter}>
 
           <div />
@@ -1582,6 +1584,54 @@ function ephysSize(bytes) {
   if (bytes < 1e6) return `${(bytes/1000).toFixed(1)} KB`;
   if (bytes < 1e9) return `${(bytes/1e6).toFixed(1)} MB`;
   return `${(bytes/1e9).toFixed(2)} GB`;
+}
+
+function EphysStorageEstimate({ records }) {
+  const [openHelp, setOpenHelp] = useState(null);
+  const estimate = useMemo(() => {
+    const selected = [...new Map(records.filter(r => r.include).map(r => [r.edf_path, r])).values()];
+    if (!selected.length || selected.some(r => !r.edf_path || !Number.isSafeInteger(r.size_bytes) || r.size_bytes <= 0)) return null;
+    const mib = 1024 ** 2;
+    const gib = 1024 ** 3;
+    const raw = selected.reduce((sum, r) => sum + r.size_bytes, 0);
+    // EDF samples remain 16-bit. Allow for EDF+ record padding,
+    // annotation channels, and metadata. These are planning allowances,
+    // not validated upper bounds on output size.
+    const scrubbed = selected.map(r => Math.ceil(r.size_bytes * 1.10) + mib);
+    const scrubbedTotal = scrubbed.reduce((sum, n) => sum + n, 0);
+    const intermediate = raw + scrubbedTotal;
+    const final = scrubbedTotal + selected.length * mib;
+    const working = scrubbed.reduce((largest, n) => Math.max(largest, n), 0);
+    const reserve = Math.max(gib, Math.ceil((intermediate + final + working) * 0.10));
+    return { intermediate, final, working, reserve, total: intermediate + final + working + reserve };
+  }, [records]);
+  const metrics = estimate ? [
+    ["final", "Final BIDS output", estimate.final, "Estimated EDF exports and metadata. Assumes all included recordings are exported, with allowances for EDF+ overhead and sidecars."],
+    ["intermediate", "Intermediate files", estimate.intermediate, "Estimated combined size of staged raw EDF copies and scrubbed EDF files with metadata. Existing reusable copies are not deducted. Automatic intermediate cleanup is not currently available in electrophysiology."],
+    ["working", "Working space + reserve", estimate.working + estimate.reserve, "Temporary space for the largest estimated scrubbed recording, plus a 10% reserve (at least 1 GiB). Recordings are processed sequentially."],
+    ["total", "Recommended free space", estimate.total, "Combined estimated additional storage for intermediate files, final exports, working space and reserve. Uses selected file sizes, a provisional 10% EDF+ overhead allowance and 1 MiB per recording for metadata at each output stage. Not a validated upper bound; actual size may differ."],
+  ] : [];
+  return <section className={styles.resourcePanel}>
+    <h3>Estimated storage requirements</h3>
+    {estimate ? <div className={styles.resourceGrid}>
+      {metrics.map(([key, label, bytes, explanation]) => (
+        <div key={key}>
+          <div className={styles.estimateLabel}>
+            <span>{label}</span>
+            <button type="button" className={styles.estimateHelpButton}
+              aria-label={`About ${label}`} aria-expanded={openHelp === key}
+              aria-controls={`ephys-storage-help-${key}`}
+              onClick={() => setOpenHelp(current => current === key ? null : key)}
+              onKeyDown={event => { if (event.key === "Escape") setOpenHelp(null); }}>
+              <CircleHelp size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </div>
+          <strong>{ephysSize(bytes)}</strong>
+          <div id={`ephys-storage-help-${key}`} className={styles.estimateHelpText} hidden={openHelp !== key}>{explanation}</div>
+        </div>
+      ))}
+    </div> : <span role="status">Storage estimate unavailable.</span>}
+  </section>;
 }
 
 function EphysResources({ resources: r }) {
