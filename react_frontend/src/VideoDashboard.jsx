@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Scissors, ShieldCheck, Trash2, Video, GripVertical, RotateCcw, Play, Pause } from "lucide-react";
+import { Plus, Scissors, ShieldCheck, Trash2, Video, GripVertical, RotateCcw, Play, Pause, CircleHelp } from "lucide-react";
 import "./VideoDashboard.css";
 import DictionaryForm, { validateRecordAgainstRules } from "./DictionaryForm";
 
@@ -38,6 +38,53 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   const [videoFieldErrors, setVideoFieldErrors] = useState({});
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const latestSession = useRef(null);
+  const [resources, setResources] = useState(null);
+  const [sortBy, setSortBy] = useState("name");
+  const [logOpen, setLogOpen] = useState(false);
+  const [pipelineLog, setPipelineLog] = useState([]);
+  const logState = useRef("");
+  useEffect(() => {
+    let disposed = false, timer, previous = null;
+    async function poll() {
+      try {
+        const data = await bridge()?.imaging_get_resources?.("", outputFolder);
+        if (disposed) return;
+        if (!data || data.error) throw new Error("Resource readings unavailable");
+        let cpu = null;
+        if (previous && data.cpu_times) {
+          const delta = key => (data.cpu_times[key] || 0) - (previous[key] || 0);
+          const total = Object.keys(data.cpu_times).reduce((sum,key)=>sum+delta(key),0);
+          if (total > 0) cpu = Math.max(0,Math.min(100,100*(total-delta("idle")-delta("iowait"))/total));
+        }
+        previous = data.cpu_times;
+        setResources({...data,cpu});
+      } catch {
+        if (!disposed) setResources({error:true});
+      } finally {
+        if (!disposed) timer = setTimeout(poll,2000);
+      }
+    }
+    poll();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [outputFolder]);
+  useEffect(() => {
+    const low = resources?.ram_available != null && resources.ram_available < resources.ram_startup_required;
+    const state = resources?.error ? "unavailable" : low ? "low" : resources?.ram_available != null ? "normal" : "";
+    if (state && state !== logState.current) {
+      logState.current = state;
+      const message = state === "low" ? "Low available RAM." : state === "unavailable" ? "Resource readings unavailable." : "RAM readings within startup reserve.";
+      setPipelineLog(current => [...current.slice(-499), message]);
+    }
+  }, [resources]);
+  useEffect(() => {
+    if (notice) setPipelineLog(current => [...current.slice(-499), notice]);
+  }, [notice]);
+  useEffect(() => {
+    if (aiScan?.state && aiScan.state !== "running") setPipelineLog(current => [...current.slice(-499), aiScan.stage || aiScan.state]);
+  }, [aiScan?.state]);
+  useEffect(() => {
+    if (exportRecord?.registered) setPipelineLog(current => [...current.slice(-499), "Video export registered successfully."]);
+  }, [exportRecord]);
 
   // The pipeline settings hold durable paths and edits, not transient preview
   // URLs. Re-register each existing source when the desktop page mounts.
@@ -48,7 +95,9 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         const saved = initialSession || (await bridge()?.video_get_session?.()) || {};
         const incoming = saved.project && Array.isArray(saved.project.clips)
           ? saved.project : initial;
-        const clips = await Promise.all(incoming.clips.map(async clip => {
+        const clips = [];
+        for (const clip of incoming.clips) {
+          clips.push(await (async () => {
           if (!clip?.path) return null;
           try {
             const previews = await bridge()?.video_register_previews?.([clip.path]);
@@ -58,6 +107,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
               // Always adopt the verified path returned by the backend.
               path: preview?.path || clip.path,
               name: preview?.name || clip.name,
+              size_bytes: preview?.size_bytes ?? null, fps: preview?.fps ?? null, codec: preview?.codec ?? "", bitrate: preview?.bitrate ?? null,
+              width: preview?.width ?? clip.width, height: preview?.height ?? clip.height,
               masks:(clip.masks || []).map(mask => ({...mask,id:mask.id || id()})),
               preview_url: preview?.preview_url || "",
               unavailable: Boolean(preview?.unavailable || !preview?.preview_url)};
@@ -66,7 +117,9 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
             // moved. The missing file can be restored at its original path.
             return {...clip, preview_url: "", unavailable: true};
           }
-        }));
+          })());
+          if (!active) return;
+        }
         if (!active) return;
         const missing = clips.filter(clip => !clip || clip.unavailable).length;
         const restored = {...incoming, clips:clips.filter(Boolean)};
@@ -355,17 +408,18 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   }
   async function addVideos() {
     try {
+      setBusy(true);
       if (!bridge()?.video_pick_files) throw new Error("Open this workflow in the CoCANoT desktop application.");
       const response = await bridge().video_pick_files();
       const items = Array.isArray(response) ? response : [];
       if (!items.length) {setNotice("No videos selected.");return;}
       const additions = items.map(m => ({ id:id(), path:m.path, name:m.name, duration:m.duration,
-        start:0, end:m.duration, masks:[], remove_audio:false, audio:Boolean(m.audio), width:m.width, height:m.height, preview_url:m.preview_url }));
+        start:0, end:m.duration, masks:[], remove_audio:false, audio:Boolean(m.audio), width:m.width, height:m.height, size_bytes:m.size_bytes, fps:m.fps, codec:m.codec, bitrate:m.bitrate, preview_url:m.preview_url }));
       setProject(p => ({...p, clips:[...p.clips, ...additions]}));
       setSelected(s => s || additions[0].id);
       setReviewed(false);
       setNotice("");
-    } catch (e) { setNotice(String(e.message || e)); }
+    } catch (e) { setNotice(String(e.message || e)); } finally { setBusy(false); }
   }
   async function relinkMissingClip(missingClip) {
     try {
@@ -395,6 +449,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
               path: replacement.path,
               name: replacement.name,
               duration: replacement.duration,
+              size_bytes: replacement.size_bytes, fps: replacement.fps, codec: replacement.codec, bitrate: replacement.bitrate,
+              width: replacement.width, height: replacement.height,
               audio: Boolean(replacement.audio),
               preview_url: replacement.preview_url || "",
               unavailable: false,
@@ -512,6 +568,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
           ...c,
           path: previews?.[index]?.path || c.path,
           name: previews?.[index]?.name || c.name,
+          size_bytes: previews?.[index]?.size_bytes ?? null, fps: previews?.[index]?.fps ?? null, codec: previews?.[index]?.codec ?? '', bitrate: previews?.[index]?.bitrate ?? null,
+          width: previews?.[index]?.width ?? c.width, height: previews?.[index]?.height ?? c.height,
           preview_url: previews?.[index]?.preview_url || "",
           unavailable: Boolean(previews?.[index]?.unavailable || !previews?.[index]?.preview_url),
         }));
@@ -586,9 +644,14 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         <button onClick={()=>setStep(2)} disabled={busy || project.clips.length===0}>Continue to Process Video</button>
       </div>
       {project.clips.length>0 && <div className="video-import-list" aria-label="Imported recordings">
-        <strong>{project.clips.length} recording{project.clips.length===1?"":"s"} selected</strong>
-        {project.clips.map(c=><div key={c.id} className="video-import-file">
-          <span title={c.path}>{c.name}{c.unavailable ? " · File missing" : ""}</span>
+        <div className="video-selection-summary">
+          <div><strong>{videoSelectedSize(project.clips)}</strong><span>{new Set(project.clips.map(c=>c.path)).size} source files · {project.clips.length} clips</span></div>
+          <label>Sort by <select value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+            <option value="name">Name</option><option value="size">Size (largest first)</option><option value="duration">Duration (longest first)</option><option value="source">Source folder</option>
+          </select></label>
+        </div>
+        {[...project.clips].sort((a,b)=>sortBy==="size"?(b.size_bytes??-1)-(a.size_bytes??-1):sortBy==="duration"?b.duration-a.duration:sortBy==="source"?String(a.path).localeCompare(String(b.path)):String(a.name).localeCompare(String(b.name))).map(c=><div key={c.id} className="video-import-file">
+          <div className="video-file-details"><strong title={c.path}>{c.name}{c.unavailable ? " · File missing" : ""}</strong><small>{videoSize(c.unavailable ? null : c.size_bytes)} · {seconds(c.duration)} s · {c.width && c.height ? `${c.width}×${c.height}` : "—"} · {c.fps ? `${Number(c.fps).toFixed(2)} fps` : "—"} · {c.codec || "—"}</small></div>
           {c.unavailable && <button type="button" disabled={busy}
             onClick={() => relinkMissingClip(c)}
             aria-label={`Relink missing recording ${c.name}`}>
@@ -600,6 +663,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
           </button>
         </div>)}
       </div>}
+      {project.clips.length>0 && <VideoStorageEstimate clips={project.clips} />}
     </section>}
     {step===2 && <section className="video-panel video-stage"><h2>Process Video</h2></section>}
     {step===3 && <section className="video-panel video-stage"><h2>Review</h2></section>}
@@ -658,7 +722,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         {aiScan?.state==="error" && <div className="video-ai-scan-error" role="alert">
           <strong>Scan failed</strong><p>{aiScan.error}</p>
         </div>}
-        <p>RetinaFace finds faces on sampled frames; optical flow follows matching faces between samples. One proposal represents a connected face track. Tracking failures or unmatched faces create separate suggestions. Nothing is approved automatically.</p>
+        <p>AI suggestions require manual approval and full footage review.</p>
         {clip.ai_scan_summary && <p role="status">Scanned {clip.ai_scan_summary.sampled_frames} frames (every ~{seconds(clip.ai_scan_summary.sample_interval)}s).
           {clip.ai_scan_summary.unreadable_frames > 0 && <> {clip.ai_scan_summary.unreadable_frames} frames could not be read.</>}
         </p>}
@@ -690,7 +754,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
             </div>
           </div>)}
         </div>}
-        {clip.ai_scan_summary && suggestions.length===0 && <p>All suggestions reviewed. Continue with manual inspection and corrections; this scan does not certify de-identification.</p>}
+        {clip.ai_scan_summary && suggestions.length===0 && <p>All suggestions reviewed. Full footage review still required.</p>}
       </div>
       <div className="video-edit-action"><strong>Censor boxes</strong><button disabled={!clip || busy} className={maskMode?"video-primary":""} onClick={()=>{player.current?.pause();setMaskMode(v=>!v);}}><ShieldCheck size={16}/> {maskMode?"Drag to draw censor box":"Add censor box"}</button></div>
       <h3>Censor regions ({masks.length})</h3>
@@ -769,7 +833,67 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
     {step===4 && exportRecord && <div className="video-notice" role="status"><strong>Video linked to patient {exportRecord.patient_id}</strong><p>Video saved locally: {exportRecord.path}</p>{exportRecord.metadata_path && <p>Metadata JSON saved locally: {exportRecord.metadata_path}</p>}{exportRecord.linked_table && <p>Linked to {exportRecord.linked_table} record {exportRecord.linked_record_id}.</p>}</div>}
     {step>1 && step<4 && <div className="video-stage-navigation"><button onClick={()=>setStep(step-1)}>← Previous step</button><button className="video-primary" onClick={()=>{player.current?.pause();setMaskMode(false);setStep(step+1);}}>Continue →</button></div>}
     {notice && <div className="video-notice" role="status">{notice}</div>}
+    <VideoResources resources={resources} />
+    <section className="video-panel video-resource-log">
+      <div className="video-resource-heading"><h3>Pipeline Log</h3><div className="video-actions">
+        {logOpen && <button onClick={()=>navigator.clipboard?.writeText(pipelineLog.join("\n"))}>Copy All</button>}
+        <button aria-expanded={logOpen} onClick={()=>setLogOpen(v=>!v)}>{logOpen?"Hide Log":"Show Log"}</button>
+      </div></div>
+      {logOpen && <pre>{pipelineLog.join("\n") || "Dashboard ready."}</pre>}
+    </section>
   </div>;
+}
+
+function videoSize(bytes) {
+  if (bytes == null || !Number.isFinite(Number(bytes))) return "—";
+  if (bytes < 1e3) return bytes+" B";
+  if (bytes < 1e6) return (bytes/1e3).toFixed(1)+" KB";
+  if (bytes < 1e9) return (bytes/1e6).toFixed(1)+" MB";
+  return (bytes/1e9).toFixed(2)+" GB";
+}
+function videoSelectedSize(clips) {
+  const unique = [...new Map(clips.map(c=>[c.path,c])).values()];
+  const unknown = unique.filter(c=>c.unavailable || !Number.isFinite(c.size_bytes)).length;
+  const total = unique.reduce((sum,c)=>sum+(!c.unavailable && Number.isFinite(c.size_bytes)?c.size_bytes:0),0);
+  return videoSize(total)+" selected"+(unknown?" (known sizes only)":"");
+}
+function VideoStorageEstimate({clips}) {
+  const [help,setHelp] = useState(null);
+  // Current export uses 720p30 H.264 CRF 20. CRF has no fixed bitrate.
+  // 8 Mbps is an explicit planning assumption, not an output limit.
+  const valid = clips.every(c=>!c.unavailable && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end>c.start);
+  const duration = clips.reduce((sum,c)=>sum+c.end-c.start,0);
+  const audio = clips.some(c=>c.audio && !c.remove_audio);
+  const video = Math.ceil(duration*8000000/8*1.05);
+  const final = Math.ceil(video+(audio?duration*192000/8*1.05:0))+1024**2;
+  const intermediate = 0;
+  const working = audio?video:0;
+  const reserve = Math.max(1024**3, Math.ceil((final+working)*.10));
+  const metrics = [
+    ["final","Final video output",final,"Estimated combined 720p, 30 fps H.264 MP4 and metadata. Assumes 8 Mbps video, 192 kbps audio if retained, and 5% container allowance. CRF encoding produces variable sizes."],
+    ["intermediate","Intermediate files",intermediate,"Source videos are referenced, not copied. Editing and face detection store small project metadata; no retained intermediate video copies are produced by the current renderer. Metadata size is not separately estimated."],
+    ["working","Working space + reserve",working+reserve,"The partial video becomes the final output. If audio is retained, audio muxing may temporarily require a second video-sized file. Includes a 10% reserve of at least 1 GiB."],
+    ["total","Recommended free space",final+intermediate+working+reserve,"Estimated additional space on the export drive, excluding existing source files. A provisional planning estimate, not a guaranteed upper bound."]
+  ];
+  return <section className="video-resource-estimate">
+    <h3>Estimated storage requirements</h3>
+    {valid ? <div className="video-resource-grid">{metrics.map(([key,label,bytes,description])=><div key={key}>
+      <div className="video-estimate-label"><span>{label}</span><button type="button" className="video-estimate-help" aria-label={`About ${label}`} aria-expanded={help===key} aria-controls={`video-help-${key}`} onClick={()=>setHelp(v=>v===key?null:key)} onKeyDown={e=>{if(e.key==="Escape")setHelp(null);}}><CircleHelp size={14}/></button></div>
+      <strong>{videoSize(bytes)}</strong><small id={`video-help-${key}`} hidden={help!==key}>{description}</small>
+    </div>)}</div>:<span role="status">Storage estimate unavailable. Check missing videos and clip durations.</span>}
+  </section>;
+}
+function VideoResources({resources:r}) {
+  return <section className="video-panel video-resource-panel"><h3>System resources</h3>
+    {r?.error?<span role="status">Resource readings unavailable.</span>:<div className="video-resource-grid">
+      <div><span>Available RAM</span><strong>{videoSize(r?.ram_available)}</strong><small>of {videoSize(r?.ram_total)}</small></div>
+      <div><span>CPU usage</span><strong>{r?.cpu==null?"—":Math.round(r.cpu)+"%"}</strong><small>{r?.cpu_cores??"—"} logical cores</small></div>
+      <div><span>Reference thread budget</span><strong>{r?.threads??"—"}</strong><small>Not enforced for video yet</small></div>
+      <div><span>Available storage</span><strong>{videoSize(r?.system_disk?.free)}</strong><small>of {videoSize(r?.system_disk?.total)}</small></div>
+      {r?.bids_disk&&<div><span>Output storage</span><strong>{videoSize(r.bids_disk.free)}</strong><small>of {videoSize(r.bids_disk.total)}</small></div>}
+    </div>}
+    {r?.ram_available!=null && r.ram_available<r.ram_startup_required && <p role="status">Low available RAM. Close other applications before processing.</p>}
+  </section>;
 }
 
 /**
