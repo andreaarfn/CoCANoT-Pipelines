@@ -4201,8 +4201,6 @@ class CoCANoTAPI:
         from ImagingPipeline.scripts.dwi_workspace import atomic_json, digest
         from ImagingPipeline.scripts.dwi_import import plan_correction
         from ImagingPipeline.scripts.dwi_correction import contained, companion, tools_for
-        if payload.get("experimental_confirmed") is not True:
-            raise ValueError("Confirm experimental preprocessing before starting.")
         if sys.platform == "win32":
             raise ValueError("Experimental DWI execution is not supported on Windows.")
         if self.ephys_process is not None or (self._video_scan_job or {}).get("state") == "running":

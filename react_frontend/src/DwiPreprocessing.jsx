@@ -37,8 +37,8 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   const [overrides,setOverrides]=useState({});
   const [manual,setManual]=useState({});
   const [advanced,setAdvanced]=useState(false);
-  function editOverride(key,field,value){setOverrides(old=>({...old,[key]:{...old[key],[field]:value}}));setResult(null);setExperimental(false);onDwiInvalidated();}
-  function editManual(field,value){setManual(old=>({...old,[field]:value}));setResult(null);setExperimental(false);onDwiInvalidated();}
+  function editOverride(key,field,value){setOverrides(old=>({...old,[key]:{...old[key],[field]:value}}));setResult(null);onDwiInvalidated();}
+  function editManual(field,value){setManual(old=>({...old,[field]:value}));setResult(null);onDwiInvalidated();}
   const selectedOverrides=()=>Object.fromEntries([primary,reverse].filter(Boolean).map(key=>[key,Object.fromEntries(Object.entries(overrides[key]||{}).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,k==="readout_time"?Number(v):v]))]));
   const manualOptions=()=>({...Object.fromEntries(Object.entries(manual).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,["primary_b0","reverse_b0","threads","bet_threshold"].includes(k)?Number(v):v])),acquisitions:selectedOverrides()});
   const originals=group.sources;
@@ -51,10 +51,9 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   const [scanFailed,setScanFailed]=useState(false);
   const busyRef=useRef(busy);
   busyRef.current=busy;
-  const [experimental,setExperimental]=useState(false);
   const planPayload=()=>({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells,manual_options:manualOptions()});
   async function start(kind){
-    await run(()=>api().imaging_dwi_start({kind,experimental_confirmed:experimental,plan:planPayload(),files:{...files,originals},association_confirmed:associationConfirmed}),value=>{setResult({status:"started",job_id:value.job_id});onDwiStarted(value.job_id);setExperimental(false);});
+    await run(()=>api().imaging_dwi_start({kind,plan:planPayload(),files:{...files,originals},association_confirmed:associationConfirmed}),value=>{setResult({status:"started",job_id:value.job_id});onDwiStarted(value.job_id);});
   }
   const generation=useRef(0);
   const request=useRef(false);
@@ -97,7 +96,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   useEffect(()=>{
     if(previousConfiguration.current!==configurationKey){
       previousConfiguration.current=configurationKey;
-      setExperimental(false);
+      
       setResult(null);
       onDwiInvalidated();
     }
@@ -183,9 +182,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
     </section>}
 
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
-      <div className={styles.infoStrip}>Experimental workflow. Use approved test data only; preprocessing and privacy review are required.</div>
-      <label className={styles.checkbox}><input type="checkbox" checked={experimental} disabled={disabled} onChange={e=>setExperimental(e.target.checked)}/> I confirm experimental processing.</label>
-      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!associationConfirmed||!experimental||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
+      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!associationConfirmed||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
     </div>}
     {group.jobId&&!dwiComplete&&<div className={styles.infoStrip} role="status">See Pipeline Log for processing status.</div>}
     {error&&choice!=="import"&&!(selected&&method)&&<div className={styles.problemBox} role="alert">{error}</div>}
