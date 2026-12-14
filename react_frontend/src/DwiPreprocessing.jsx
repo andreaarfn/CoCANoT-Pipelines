@@ -6,7 +6,11 @@ const api = () => window.pywebview?.api;
 const name = path => String(path || "").split(/[\\/]/).pop();
 const choices = [["skip","Skip preprocessing"],["import","Import preprocessed DWI"],["local","Preprocess on CoCANoT"]];
 function check(result) {
-  if (result?.request_conflict || result?.ok === false) throw new Error(result.message || result.error || "Imaging is busy. Retry.");
+  if (result?.request_conflict || result?.ok === false) {
+    const error = new Error(result.message || result.error || "Imaging request unavailable.");
+    error.requestConflict = result?.request_conflict === true;
+    throw error;
+  }
   return result;
 }
 export default function DwiPreprocessing({ready,busy,selectionKey}) {
@@ -25,6 +29,11 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
   const [result,setResult]=useState(null);
   const [error,setError]=useState("");
   const [pending,setPending]=useState(false);
+  const [scanRetry,setScanRetry]=useState(0);
+  const [scanDeferred,setScanDeferred]=useState(false);
+  const [scanFailed,setScanFailed]=useState(false);
+  const busyRef=useRef(busy);
+  busyRef.current=busy;
   const [help,setHelp]=useState("");
   const [experimental,setExperimental]=useState(false);
   const planPayload=()=>({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells});
@@ -36,22 +45,41 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
   const request=useRef(false);
   useEffect(()=>{
     generation.current++;
+    setScanRetry(0);setScanDeferred(false);setScanFailed(false);
     setRows(null);setPrimary("");setReverse("");setResult(null);setOriginals([]);setFiles({});setError("");setChoice("skip");
   },[selectionKey,ready]);
-  async function run(action,commit) {
+  async function run(action,commit,{isScan=false}={}) {
     if(request.current)return;
     request.current=true;setPending(true);setError("");setResult(null);
     const current=generation.current;
     try{
-      const value=check(await action());
-      if(current===generation.current)commit(value);
-    }catch(e){if(current===generation.current)setError(String(e?.message || e));}
+      let value;
+      for(let attempt=0;;attempt++){
+        if(current!==generation.current || (isScan && busyRef.current))return;
+        try{value=check(await action());break;}
+        catch(e){
+          // Only read-only acquisition detection is retried. Never retry a
+          // processing launch or another mutation automatically.
+          if(!isScan || !e.requestConflict)throw e;
+          if(current!==generation.current)return;
+          setScanDeferred(true);
+          if(attempt>=4){setScanRetry(n=>n+1);return;}
+          await new Promise(resolve=>window.setTimeout(resolve,Math.min(2500,500*(attempt+1))));
+        }
+      }
+      if(current===generation.current){if(isScan){setScanDeferred(false);setScanFailed(false);}commit(value);}
+    }catch(e){if(current===generation.current){if(isScan){setScanDeferred(false);setScanFailed(true);}setError(String(e?.message || e));}}
     finally{request.current=false;setPending(false);}
   }
   function scan(){
-    return run(()=>api().imaging_dwi_candidates(),value=>{setRows(value.rows);setPrimary("");setReverse("");setOriginals([]);});
+    setScanFailed(false);
+    return run(()=>api().imaging_dwi_candidates(),value=>{setRows(value.rows);setPrimary("");setReverse("");setOriginals([]);},{isScan:true});
   }
-  useEffect(()=>{if(ready && !busy && rows===null && !request.current) void scan();},[ready,busy,selectionKey]);
+  useEffect(()=>{
+    if(!ready||busy||pending||scanFailed||(rows!==null&&!scanDeferred))return;
+    const timer=window.setTimeout(()=>{if(!request.current)void scan();},scanDeferred?2000:350);
+    return ()=>window.clearTimeout(timer);
+  },[ready,busy,pending,selectionKey,rows,scanRetry,scanDeferred,scanFailed]);
   const selected=rows?.find(row=>row.value===primary);
   const candidates=(rows||[]).filter(row=>row.classification==="diffusion");
   const joint=method==="topup_eddy_joint";
@@ -77,7 +105,7 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
     <div className={styles.dwiPanelHeading}>
       <h3>DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
       <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}>
-        <RefreshCw size={13}/> {pending && rows===null?"Detecting…":rows===null?"Detect acquisitions":"Refresh acquisitions"}
+        <RefreshCw size={13}/> {scanDeferred?"Waiting to detect…":pending && rows===null?"Detecting…":rows===null?"Detect acquisitions":"Refresh acquisitions"}
       </button>
     </div>
     <section className={styles.dwiAcquisitions}>
@@ -87,7 +115,7 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
       <div className={styles.tableWrapper}>
         <table className={styles.table}>
           <thead><tr><th>Acquisition</th><th>Type</th><th>Volumes</th><th>b0</th><th>Phase encoding</th><th>Readout (s)</th><th>Recommendation</th></tr></thead>
-          <tbody>{!rows?.length?<tr><td colSpan={7} className={styles.empty}>{rows===null?(pending?"Detecting acquisitions…":"Not scanned"):"No diffusion candidates detected"}</td></tr>:rows.map(row=><tr key={row.value} className={(primary===row.value||(joint&&reverse===row.value))&&choice==="local"?styles.dwiSelectedRow:undefined}>
+          <tbody>{!rows?.length?<tr><td colSpan={7} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Detecting acquisitions…":"Not scanned"):"No diffusion candidates detected"}</td></tr>:rows.map(row=><tr key={row.value} className={(primary===row.value||(joint&&reverse===row.value))&&choice==="local"?styles.dwiSelectedRow:undefined}>
             <td className={styles.dwiFilename}><strong title={row.value}>{name(row.value)}</strong>{row.issues?.length>0&&<details className={styles.dwiIssues}><summary>{row.issues.length} issue{row.issues.length===1?"":"s"}</summary><ul>{row.issues.map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</td>
             <td>{{diffusion:"DWI",baseline:"b0 reference",possible_diffusion:"Possible DWI",unknown:"Unknown",no_evidence:"Unconfirmed reference"}[row.classification]||row.classification}</td>
             <td>{row.volumes??"—"}</td><td>{row.b0_count??"—"}</td><td>{row.phase_encoding??"—"}</td><td title={String(row.readout_time??"")}>{row.readout_time==null?"—":Number(row.readout_time.toPrecision(7)).toString()}</td>
