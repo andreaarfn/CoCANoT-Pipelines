@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleHelp, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleHelp, RefreshCw } from "lucide-react";
 import styles from "./ImagingDashboard.module.css";
 
 const api = () => window.pywebview?.api;
@@ -14,6 +14,7 @@ function check(result) {
   return result;
 }
 export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
+  const [expanded,setExpanded]=useState(false);
   const [rows,setRows]=useState(null);
   const [choice,setChoice]=useState("skip");
   const [primary,setPrimary]=useState("");
@@ -104,6 +105,13 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
   return <section className={styles.dwiWorkspace}>
     <div className={styles.dwiPanelHeading}>
       <h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
+      <button type="button" className={styles.secondaryButton} aria-expanded={expanded} aria-controls="dwi-preprocessing-content" onClick={()=>setExpanded(value=>!value)}>
+        {expanded?<ChevronDown size={15} aria-hidden="true"/>:<ChevronRight size={15} aria-hidden="true"/>} {expanded?"Hide DWI preprocessing":"Show DWI preprocessing"}
+      </button>
+    </div>
+    <div id="dwi-preprocessing-content" hidden={!expanded}>
+    {expanded&&<div style={{display:"grid",gap:16}}>
+      <div className={styles.dwiPanelHeading}>
       <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}>
         <RefreshCw size={13}/> {scanDeferred?"Waiting to detect…":pending && rows===null?"Detecting…":rows===null?"Detect acquisitions":"Refresh acquisitions"}
       </button>
@@ -188,5 +196,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
     </div>}
     {result?.status==="started"&&<div className={styles.infoStrip}>Processing started. See Pipeline Log; completed derivatives appear in review.</div>}
     {error&&<div className={styles.problemBox} role="alert">{error}</div>}
+    </div>}
+    </div>
   </section>;
 }
