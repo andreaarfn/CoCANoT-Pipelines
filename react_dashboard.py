@@ -4137,11 +4137,29 @@ class CoCANoTAPI:
         patterns = {"image": "NIfTI files (*.nii;*.gz)", "bval": "B values (*.bval;*.bvals;*.txt)",
                     "bvec": "B vectors (*.bvec;*.bvecs;*.eddy_rotated_bvecs;*.txt)",
                     "metadata": "JSON files (*.json)", "mask": "NIfTI files (*.nii;*.gz)"}
+        # Validate filters against the installed pywebview parser before
+        # opening the dialog. A filter incompatibility must not block browsing.
+        file_types = (patterns[kind], "All files (*.*)")
+        try:
+            from webview.util import parse_file_type
+            for file_type in file_types:
+                parse_file_type(file_type)
+        except (ImportError, ValueError, TypeError):
+            file_types = ()
         try:
             selected = self._window.create_file_dialog(
                 webview.FileDialog.OPEN, allow_multiple=False,
-                file_types=(patterns[kind], "All files (*.*)"),
+                file_types=file_types,
             )
+        except ValueError:
+            # Some platform/version combinations reject filters at runtime.
+            # Retry once without filters; downstream validation still applies.
+            try:
+                selected = self._window.create_file_dialog(
+                    webview.FileDialog.OPEN, allow_multiple=False,
+                )
+            except Exception as exc:
+                return {"ok": False, "message": f"Could not open the file picker: {exc}"}
         except Exception as exc:
             return {"ok": False, "message": f"Could not open the file picker: {exc}"}
         if not selected:
