@@ -7,11 +7,13 @@ from __future__ import annotations
 import math
 import subprocess
 from pathlib import Path
+from ImagingPipeline.resource_manager import thread_budget
 
 
 def _cv2():
     try:
         import cv2
+        cv2.setNumThreads(1)
         return cv2
     except ImportError as exc:
         raise RuntimeError("Motion-tracked censor rendering requires OpenCV: python -m pip install opencv-python") from exc
@@ -258,7 +260,7 @@ def render_advanced(clips: list[dict], temp: Path, ffmpeg_binary: str) -> None:
     cv2 = _cv2()
     command = [ffmpeg_binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "1280x720", "-r", "30",
-               "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "veryfast",
+               "-i", "pipe:0", "-an", "-c:v", "libx264", "-threads", str(max(1, thread_budget()-1)), "-preset", "veryfast",
                "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temp)]
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
