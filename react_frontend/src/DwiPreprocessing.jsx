@@ -26,6 +26,11 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
   const [error,setError]=useState("");
   const [pending,setPending]=useState(false);
   const [help,setHelp]=useState("");
+  const [experimental,setExperimental]=useState(false);
+  const planPayload=()=>({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells});
+  async function start(kind){
+    await run(()=>api().imaging_dwi_start({kind,experimental_confirmed:experimental,plan:planPayload(),files:{...files,originals}}),value=>{setResult({status:"started",job_id:value.job_id});setExperimental(false);});
+  }
   const toggleHelp = key => setHelp(old=>old===key?"":key);
   const generation=useRef(0);
   const request=useRef(false);
@@ -94,7 +99,7 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
     <div className={styles.dwiChoiceBlock}>
       <h4>Preprocessing method</h4>
       <div role="group" aria-label="Preprocessing method" className={styles.dwiChoices}>
-        {choices.map(([value,label])=><button key={value} type="button" aria-pressed={choice===value} disabled={disabled} onClick={()=>{setChoice(value);setResult(null);setError("");setHelp("");}}>{label}</button>)}
+        {choices.map(([value,label])=><button key={value} type="button" aria-pressed={choice===value} disabled={disabled} onClick={()=>{setChoice(value);setResult(null);setError("");setHelp("");setExperimental(false);}}>{label}</button>)}
       </div>
     </div>
     {choice==="import"&&<section className={styles.dwiForm}>
@@ -122,7 +127,7 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
         {result.association?.originals?.length>0&&<div>Combined original volume count: {result.association.original_volume_count}. Volume count {result.association.same_volume_count?"matches":"differs"}; spatial shape {result.association.same_spatial_shape?"matches":"differs"}.</div>}
         <div>{result.limitations.join(" ")}</div>
       </div>}
-      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Validation only — import not yet enabled</span><button type="button" disabled={disabled||!files.image} className={styles.ctaButton} onClick={()=>run(()=>api().imaging_dwi_inspect_import({...files,originals}),setResult)}>Validate files</button></div>
+      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Experimental import</span><button type="button" disabled={disabled||!files.image} className={styles.ctaButton} onClick={()=>run(()=>api().imaging_dwi_inspect_import({...files,originals}),setResult)}>Validate files</button></div>
     </section>}
     {choice==="local"&&<section className={styles.dwiForm}>
       <h4>Correction configuration</h4>
@@ -146,8 +151,14 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
       {joint&&reverse&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmJoint} onChange={e=>{setConfirmJoint(e.target.checked);setResult(null);}}/> Both acquisitions belong to the same imaging session and are appropriate for joint correction.</label>}
       {selected&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmShells} onChange={e=>{setConfirmShells(e.target.checked);setResult(null);}}/> I have verified the acquisition shells.</label>}
       {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range} s/mm².</div><div>{result.warning}</div></details></div>}
-      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Correction execution not yet enabled</span><button type="button" className={styles.ctaButton} disabled={disabled||!selected?.primary_ready||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells}),setResult)}>Validate configuration</button></div>
+      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Experimental CPU correction</span><button type="button" className={styles.ctaButton} disabled={disabled||!selected?.primary_ready||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells}),setResult)}>Validate configuration</button></div>
     </section>}
+    {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
+      <div className={styles.infoStrip}>Experimental workflow: correction precedes derivative defacing. Scientific validation is pending. Use approved test data only. Outputs require separate privacy and preprocessing review.</div>
+      <label className={styles.checkbox}><input type="checkbox" checked={experimental} disabled={disabled} onChange={e=>setExperimental(e.target.checked)}/> I confirm experimental processing.</label>
+      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||!experimental} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
+    </div>}
+    {result?.status==="started"&&<div className={styles.infoStrip}>Processing started. See Pipeline Log; completed derivatives appear in review.</div>}
     {error&&<div className={styles.problemBox} role="alert">{error}</div>}
   </section>;
 }
