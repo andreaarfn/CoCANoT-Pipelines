@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
 import DwiPreprocessing from "./DwiPreprocessing";
+import DwiDerivativeReview from "./DwiDerivativeReview";
 import {
   Activity,
   ArrowLeft,
@@ -1965,6 +1966,7 @@ function ImagingBidsStep({
       onPatientReview={onPatientReview}
     >
       <WorkflowStepper current={5} completed={completedSteps} />
+      <DwiDerivativeReview exportOnly />
       <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Metadata & BIDS"
@@ -2933,6 +2935,7 @@ function ImagingReview({
       onPatientReview={onPatientReview}
     >
       <WorkflowStepper current={4} completed={completedSteps} />
+      <DwiDerivativeReview />
       <ImagingResourcePanel resources={resources} />
       <WorkflowStatusCard
         title="Review de-identification"
