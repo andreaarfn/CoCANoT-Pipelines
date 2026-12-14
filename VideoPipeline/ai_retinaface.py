@@ -249,6 +249,7 @@ def scan_faces(path: str, clip_start: float, clip_end: float, progress=None) -> 
     """Run locally on sampled video frames, returning only unapproved suggestions."""
     try:
         import cv2
+        cv2.setNumThreads(1)
         from retinaface import RetinaFace
     except ImportError as exc:
         raise RuntimeError(
