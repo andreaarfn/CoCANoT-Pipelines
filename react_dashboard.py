@@ -4164,6 +4164,147 @@ class CoCANoTAPI:
         }
         return result
 
+    def _dwi_workspace_root(self):
+        config = load_imaging_config()
+        return self._imaging_stage_paths(config)["pipeline_state"].parent / "diffusion_private" / self._imaging_selection_signature()
+
+    @_imaging_serialized(idle=True, starting=True)
+    def imaging_dwi_start(self, payload):
+        from ImagingPipeline.scripts.dwi_workspace import atomic_json, digest
+        from ImagingPipeline.scripts.dwi_import import plan_correction
+        from ImagingPipeline.scripts.dwi_correction import contained, companion, tools_for
+        if payload.get("experimental_confirmed") is not True:
+            raise ValueError("Confirm experimental preprocessing before starting.")
+        if sys.platform == "win32":
+            raise ValueError("Experimental DWI execution is not supported on Windows.")
+        if self.ephys_process is not None or (self._video_scan_job or {}).get("state") == "running":
+            raise ValueError("Finish the other processing job first.")
+        config = load_imaging_config()
+        if self._cleanup_completed(config):
+            raise ValueError("Choose a new workspace; intermediate files were cleaned.")
+        stages = self._imaging_stage_paths(config)
+        root = self._dwi_workspace_root()
+        output = config.imaging.bids_output_dir.resolve()
+        if root.resolve().is_relative_to(output) or output.is_relative_to(root.resolve()):
+            raise ValueError("Private diffusion workspace must be separate from final output.")
+        kind = payload.get("kind")
+        if kind == "correction":
+            if self.imaging_stage_state.get("scrub") != "complete":
+                raise ValueError("Complete Step 3B before experimental correction.")
+            plan_args = payload["plan"]
+            plan = plan_correction(self._dwi_screen_current(), **plan_args)
+            tools_for(plan["method"])
+            sources = [row["source"] for row in plan["source_ranges"]]
+            dependencies = list(dict.fromkeys(sources + ([plan["reverse"]] if plan["reverse"] else [])))
+            args = ["--prepared-root", str(stages["converted"]), "--scrubbed-root", str(stages["scrubbed"]),
+                    "--primary", plan["primary"], "--mode", plan["method"],
+                    "--shell-mode", plan_args.get("shell_mode", "auto")]
+            if plan["reverse"]:
+                args += ["--reverse", plan["reverse"]]
+            if plan_args.get("shell_mode") == "manual":
+                args += ["--shell-range", str(plan_args["shell_range"])]
+            for field, flag in (("confirm_reverse","--confirm-reverse-b0"),("confirm_joint","--confirm-joint"),("confirm_shells","--confirm-shells")):
+                if plan_args.get(field) is True:
+                    args.append(flag)
+            request = {"kind":kind,"arguments":args}
+        elif kind == "import":
+            inspected = self.imaging_dwi_inspect_import(payload["files"])
+            if inspected.get("request_conflict"):
+                return inspected
+            sources = inspected["association"]["originals"]
+            dependencies = sources
+            request = {"kind":kind,"source":inspected}
+        else:
+            raise ValueError("Unknown diffusion workflow.")
+        source_hashes = {}
+        for key in dependencies:
+            source = contained(stages["converted"],key)
+            source_hashes[key] = {"image":digest(source)}
+            for ext in (".bval",".bvec",".json"):
+                side = companion(source,ext)
+                if side.is_file():
+                    source_hashes[key][ext] = digest(side)
+        root.mkdir(parents=True,exist_ok=True)
+        job_id = uuid.uuid4().hex
+        job = root / job_id
+        request.update({"job":str(job),"sources":sources,"source_hashes":source_hashes})
+        request_path = root / (job_id+".request.json")
+        atomic_json(request_path,request)
+        self._begin_imaging_stage("dwi", [job, request_path])
+        try:
+            self._start_process(command=[sys.executable,"-m","ImagingPipeline.scripts.dwi_workspace","--request",str(request_path)],
+                                workflow="imaging",description="Experimental diffusion preprocessing",
+                                on_complete=lambda code: (request_path.unlink(missing_ok=True),self._finish_imaging_stage("dwi",code)))
+        except Exception:
+            request_path.unlink(missing_ok=True)
+            self._fail_imaging_stage("dwi")
+            raise
+        return {"ok":True,"job_id":job_id,**self.imaging_get_status()}
+
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_jobs(self):
+        root = self._dwi_workspace_root()
+        jobs = []
+        for path in sorted(root.glob("*/manifest.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data,dict) and data.get("id")==path.parent.name:
+                    jobs.append({key:data.get(key) for key in ("id","status","method","shape","sources","source_ranges")})
+            except (OSError,ValueError):
+                continue
+        return {"jobs":jobs}
+
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_preview(self, job_id, volume_index=0, slice_fraction=0.5):
+        from ImagingPipeline.scripts.dwi_workspace import job_path, files_for
+        from ImagingPipeline.scripts.dwi_correction import contained
+        job = job_path(self._dwi_workspace_root(),job_id)
+        manifest = json.loads((job/"manifest.json").read_text())
+        corrected = nib.load(str(files_for(job)["image"]))
+        volume_index = max(0,min(int(volume_index),corrected.shape[3]-1))
+        fraction = max(0.,min(float(slice_fraction),1.))
+        if not np.isfinite(fraction):
+            raise ValueError("Invalid slice.")
+        def preview(image, index):
+            canonical = nib.as_closest_canonical(image)
+            z = round((canonical.shape[2]-1)*fraction)
+            data = np.asarray(canonical.dataobj[:,:,z,index] if len(canonical.shape)==4 else canonical.dataobj[:,:,z],dtype=float)
+            finite = data[np.isfinite(data)]
+            lo,hi = np.percentile(finite,[1,99]) if finite.size else (0,1)
+            pixels = np.nan_to_num(np.clip((data-lo)/max(float(hi-lo),1e-8),0,1))
+            import io, base64
+            buffer = io.BytesIO()
+            Image.fromarray(np.flipud(pixels.T*255).astype(np.uint8)).save(buffer,format="PNG")
+            return "data:image/png;base64,"+base64.b64encode(buffer.getvalue()).decode("ascii")
+        source_image = None
+        source_index = None
+        source_label = None
+        for entry in manifest.get("source_ranges",[]):
+            if entry["start"]<=volume_index<entry["stop"]:
+                stages = self._imaging_stage_paths(load_imaging_config())
+                source_path = contained(stages["converted"],entry["source"])
+                source_index = volume_index-entry["start"]
+                source_label = entry["source"]
+                source_image = preview(nib.load(str(source_path)),source_index)
+                break
+        return {"corrected":preview(corrected,volume_index),
+                "before_defacing":preview(nib.load(str(job/"scrubbed"/"dwi.nii.gz")),volume_index),
+                "original":source_image,"source":source_label,"source_index":source_index,
+                "volume":volume_index,"volume_count":corrected.shape[3]}
+
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_review(self, job_id, privacy_approved, qc_approved):
+        from ImagingPipeline.scripts.dwi_workspace import job_path,verify_job,atomic_json
+        job = job_path(self._dwi_workspace_root(),job_id)
+        manifest,_ = verify_job(job)
+        if manifest.get("status") == "exported":
+            raise ValueError("Exported derivative review is immutable.")
+        manifest["privacy_approved"] = privacy_approved is True
+        manifest["qc_approved"] = qc_approved is True
+        manifest["status"] = "accepted" if manifest["privacy_approved"] and manifest["qc_approved"] else "pending_review"
+        atomic_json(job/"manifest.json",manifest)
+        return {"status":manifest["status"]}
+
     @_imaging_serialized(idle=True)
     def imaging_get_storage_estimate(self):
         try:
@@ -7438,6 +7579,8 @@ class CoCANoTAPI:
             raise ValueError("Cleanup requires an isolated DICOM processing session.")
         stages = self._imaging_stage_paths(config)
         workspace = stages["pipeline_state"].parent
+        if (workspace / "diffusion_private").exists():
+            raise ValueError("Intermediate cleanup is disabled for sessions with diffusion derivatives.")
         root = config.imaging.derivatives_dir.resolve()
         if workspace.resolve() != root / "dicom_series_sessions" / self._imaging_selection_signature():
             raise ValueError("Unexpected processing workspace.")
@@ -16876,7 +17019,7 @@ class CoCANoTAPI:
 
         process_options = {"env": processing_environment(max_threads=1 if workflow == "ephys" or self.imaging_active_operation in {"scrub", "metadata_bids", "bids"} else None)}
         monitor_memory = False
-        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
+        if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface", "dwi"}:
             # Windows PyDeface crosses into a WSL guest. Host RAM and native
             # process termination do not establish the guest memory/cancellation
             # boundary, so do not relax its existing admission policy.
@@ -17109,7 +17252,7 @@ class CoCANoTAPI:
         if not self._process_running(process):
             return
 
-        if workflow == "ephys" or (workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}):
+        if workflow == "ephys" or (workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface", "dwi"}):
             # Only target the process group created for this imaging worker.
             # Windows can enumerate native descendants; WSL guest descendants
             # are not guaranteed to be visible to this host-side API.
