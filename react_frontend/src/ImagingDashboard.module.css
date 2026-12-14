@@ -3765,3 +3765,61 @@
 .dwiSourceChoices > .dwiOptional { padding: 10px; }
 
 .dwiPreviewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.dwiPreviewGrid>div{display:grid;gap:6px;min-width:0;color:#344d63;font-size:12px}.dwiPreviewGrid img{width:100%;height:210px;object-fit:contain;background:#111827;border-radius:7px}.dwiSourceChoices>div{padding:8px 10px;overflow-wrap:anywhere;border-bottom:1px solid #edf1f4}
+
+
+/* DWI import: keep acquisition controls independent of metadata text inputs. */
+.dwiForm:has(.dwiFileInput) .dwiFields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+.dwiForm .dwiSourceChoices > label {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.dwiForm .dwiSourceChoices > label > input[type="checkbox"] {
+  appearance: auto;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  max-width: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: #367eae;
+  cursor: inherit;
+}
+.dwiForm .dwiSourceChoices > label > span {
+  flex: 1;
+  font-size: 12px;
+  color: #344d63;
+  overflow-wrap: anywhere;
+}
+.dwiForm .dwiSourceChoices > label:has(input:checked) {
+  background: #eaf4fb;
+}
+.dwiForm .dwiSourceChoices > label:has(input:disabled) {
+  cursor: not-allowed;
+}
+.dwiForm .dwiSourceChoices input[type="checkbox"]:focus-visible {
+  outline: 2px solid #367eae;
+  outline-offset: 2px;
+}
+.dwiForm:has(.dwiFileInput) {
+  container-type: inline-size;
+}
+.dwiForm .dwiFileInput input {
+  width: 0;
+  box-sizing: border-box;
+}
+.dwiForm .dwiFileInput button {
+  min-height: 38px;
+}
+@container (max-width: 640px) {
+  .dwiForm:has(.dwiFileInput) .dwiFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
