@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import numpy as np
 import nibabel as nib
-from ImagingPipeline.scripts.dwi_correction import geometry, gradients, companion, B0_MAX, acquisition_row
+from ImagingPipeline.scripts.dwi_correction import geometry, gradients, companion, B0_MAX, acquisition_row, baseline_index, manual_settings
 from ImagingPipeline.scripts.dwi_detection import check_sidecar_size
 from ImagingPipeline.scripts.dwi_shells import describe_shells, resolve_shell_range
 
@@ -42,7 +42,7 @@ def inspect_external(image_path, bval_path=None, bvec_path=None, json_path=None)
 
 def plan_correction(rows, primary, method, reverse=None, confirm_reverse=False,
                     shell_mode="auto", shell_range=None, confirm_shells=False,
-                    confirm_joint=False):
+                    confirm_joint=False, manual_options=None):
     """Build a configuration preview without copying or modifying image data."""
     by_key = {row["value"]: row for row in rows}
     row = by_key.get(primary)
@@ -50,6 +50,9 @@ def plan_correction(rows, primary, method, reverse=None, confirm_reverse=False,
         raise ValueError("Select a DWI with validated gradients, baseline and acquisition parameters.")
     if method not in {"topup_eddy", "topup_eddy_joint", "eddy_only"}:
         raise ValueError("Select a supported correction method.")
+    options = manual_options or {}
+    manual_settings(options, row.get("shape", []), method)
+    baseline_index(row.get("b0_indices", []), options.get("primary_b0"))
     joint = method == "topup_eddy_joint"
     refs = {r["value"]: r for r in row.get("references", [])}
     if method != "eddy_only":
@@ -102,9 +105,9 @@ def plan_correction(rows, primary, method, reverse=None, confirm_reverse=False,
     if reverse:
         for number, item in enumerate(acq_rows, 1):
             indices = item.get("b0_indices", [])
-            first = indices[0] if indices else (0 if number == 2 and confirm_reverse is True else None)
-            if first is None:
-                raise ValueError("No validated baseline for TOPUP.")
+            if not indices and number == 2 and confirm_reverse is True:
+                indices = [0]
+            first = baseline_index(indices, options.get("primary_b0" if number == 1 else "reverse_b0"))
             topup_inputs.append({"source": item["value"], "source_index": first,
                                  "acquisition_row": number})
     warning = ("Joint configuration preview only. Volume order is preserved; no averaging is planned."

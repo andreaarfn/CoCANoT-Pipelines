@@ -109,6 +109,58 @@ def metadata_for(path):
     return data
 
 
+def acquisition_metadata(path, override=None):
+    """Use explicit corrections without modifying the source sidecar."""
+    override = override or {}
+    try:
+        data = metadata_for(path)
+    except (OSError, ValueError):
+        if not (override.get("phase_encoding") and override.get("readout_time") is not None):
+            raise
+        data = {}
+    if override.get("phase_encoding"):
+        data["PhaseEncodingDirection"] = override["phase_encoding"]
+    if override.get("readout_time") is not None:
+        data["TotalReadoutTime"] = override["readout_time"]
+    return data
+
+
+def gradient_path(source, extension, override=None):
+    value = (override or {}).get(extension[1:])
+    path = Path(value).expanduser().resolve(strict=True) if value else companion(source, extension)
+    if path.is_file() and path.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError("Gradient sidecar exceeds size limit.")
+    return path
+
+
+def baseline_index(indices, selected=None):
+    if selected is None:
+        if len(indices) == 0:
+            raise ValueError("No validated baseline volume.")
+        return int(indices[0])
+    if isinstance(selected, bool) or not isinstance(selected, int) or selected not in indices:
+        raise ValueError("Selected baseline index is not a validated b0 volume.")
+    return selected
+
+
+def manual_settings(options, shape, mode):
+    options = options or {}
+    config = options.get("topup_config")
+    if config not in (None, "", "b02b0_1.cnf", "b02b0_2.cnf", "b02b0_4.cnf"):
+        raise ValueError("Select a supported FSL TOPUP configuration.")
+    if config and mode != "eddy_only":
+        factor = int(config.split("_")[1][0])
+        if any(n % factor for n in shape):
+            raise ValueError("Image dimensions are incompatible with selected TOPUP subsampling.")
+    threshold = options.get("bet_threshold")
+    if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 < threshold < 1):
+        raise ValueError("BET fractional intensity threshold must be between 0 and 1.")
+    threads = options.get("threads")
+    if threads is not None and (isinstance(threads, bool) or not isinstance(threads, int) or not 1 <= threads <= thread_budget()):
+        raise ValueError("Requested threads exceed the current processing budget.")
+    return config, threshold, threads
+
+
 def tools_for(mode):
     if sys.platform == "win32":
         raise RuntimeError("Optional DWI correction is not enabled on Windows yet. Skip to defacing.")
@@ -155,8 +207,13 @@ def correct(a):
     source, cleaned, image = scrubbed_image(a.prepared_root, a.scrubbed_root, a.primary)
     if len(image.shape) != 4 or image.shape[3] < 2:
         raise ValueError("Primary DWI must be a multi-volume 4D image.")
+    options = getattr(a, "manual_options", None) or {}
+    overrides = options.get("acquisitions", {})
+    primary_override = overrides.get(a.primary, {})
+    reverse_override = overrides.get(a.reverse, {})
+    config_override, bet_threshold, threads_override = manual_settings(options, image.shape[:3], a.mode)
     count = image.shape[3]
-    bvals, bvecs = gradients(companion(source, ".bval"), companion(source, ".bvec"), count)
+    bvals, bvecs = gradients(gradient_path(source, ".bval", primary_override), gradient_path(source, ".bvec", primary_override), count)
     b0 = np.flatnonzero(bvals <= B0_MAX)
     if not b0.size or not np.any(bvals > B0_MAX):
         raise ValueError("DWI requires baseline and weighted volumes.")
@@ -164,7 +221,8 @@ def correct(a):
     joint = a.mode == "topup_eddy_joint"
     if joint and not getattr(a, "confirm_joint", False):
         raise ValueError("Joint acquisition confirmation is required.")
-    metadata = metadata_for(cleaned)
+    primary_index = baseline_index(b0, options.get("primary_b0"))
+    metadata = acquisition_metadata(cleaned, primary_override)
     rows = [acquisition_row(metadata)]
     reverse, reverse_index, reverse_bytes = None, None, 0
     if a.mode in {"topup_eddy", "topup_eddy_joint"}:
@@ -174,25 +232,26 @@ def correct(a):
         if source == other:
             raise ValueError("Primary and reverse must differ.")
         grid(image, reverse)
-        second = acquisition_row(metadata_for(other_clean))
+        second = acquisition_row(acquisition_metadata(other_clean, reverse_override))
         if tuple(-x for x in rows[0][:3]) != second[:3]:
             raise ValueError("Reference must have opposite phase encoding.")
         rows.append(second)
         n = reverse.shape[3] if len(reverse.shape) == 4 else 1
-        if companion(other, ".bval").is_file():
-            indices = np.flatnonzero(bvalues(companion(other, ".bval"), n) <= B0_MAX)
+        reverse_bval = gradient_path(other, ".bval", reverse_override)
+        if reverse_bval.is_file():
+            indices = np.flatnonzero(bvalues(reverse_bval, n) <= B0_MAX)
             if not indices.size:
                 raise ValueError("Reverse acquisition has no b=0 volume.")
-            reverse_index = int(indices[0])
+            reverse_index = baseline_index(indices, options.get("reverse_b0"))
         elif n == 1 and a.confirm_reverse_b0:
-            reverse_index = 0
+            reverse_index = baseline_index([0], options.get("reverse_b0"))
         else:
             raise ValueError("Reference without b-values must be a confirmed single b=0 volume.")
         reverse_bytes = decoded_nifti_bytes(other_clean)
         if joint:
             if len(reverse.shape) != 4 or n < 2:
                 raise ValueError("Joint correction requires full reverse DWI.")
-            reverse_values, reverse_vectors = gradients(companion(other, ".bval"), companion(other, ".bvec"), n)
+            reverse_values, reverse_vectors = gradients(reverse_bval, gradient_path(other, ".bvec", reverse_override), n)
             if not np.any(reverse_values > B0_MAX) or not np.any(reverse_values <= B0_MAX):
                 raise ValueError("Reverse DWI requires baseline and weighted volumes.")
             bvals = np.concatenate((bvals, reverse_values))
@@ -207,9 +266,9 @@ def correct(a):
     require_memory(8 * (decoded + reverse_bytes) + 512 * MIB)
     require_disk(a.output.parent, 8 * (decoded + reverse_bytes))
     a.output.mkdir(parents=True, exist_ok=False)
-    env = processing_environment()
+    env = processing_environment(max_threads=threads_override)
     env["FSLOUTPUTTYPE"] = "NIFTI_GZ"
-    threads = thread_budget()
+    threads = int(env["COCANOT_THREAD_BUDGET"])
     try:
         with tempfile.TemporaryDirectory(prefix="fsl-", dir=a.output) as temporary:
             work = Path(temporary)
@@ -230,18 +289,33 @@ def correct(a):
             np.savetxt(work / "bvecs", bvecs, fmt="%.17g")
             np.savetxt(work / "acqparams.txt", rows, fmt=["%d", "%d", "%d", "%.17g"])
             np.savetxt(work / "index.txt", np.array([[1]*primary_count + [2]*(count-primary_count)], dtype=int), fmt="%d")
-            first = volume(image, int(b0[0]))
+            first = volume(image, primary_index)
             topup_option = []
             if reverse is not None:
                 write_image(np.stack((first, volume(reverse, reverse_index)), axis=3), image, work / "pair.nii.gz")
-                config = "b02b0.cnf" if all(n % 2 == 0 for n in image.shape[:3]) else "b02b0_1.cnf"
+                config = config_override or ("b02b0.cnf" if all(n % 2 == 0 for n in image.shape[:3]) else "b02b0_1.cnf")
                 run(tools["topup"], ["--imain=pair.nii.gz", "--datain=acqparams.txt", f"--config={config}", "--out=topup", "--iout=topup_b0", f"--nthr={threads}"], work, env)
                 unwarped = nib.load(str(work / "topup_b0.nii.gz"))
                 write_image(np.mean(np.asarray(unwarped.dataobj), axis=3, dtype=np.float32), unwarped, work / "reference.nii.gz")
                 topup_option = ["--topup=topup"]
             else:
                 write_image(first, image, work / "reference.nii.gz")
-            run(tools["bet"], ["reference.nii.gz", "brain", "-m"], work, env)
+            mask_override = options.get("mask")
+            if mask_override:
+                custom = nib.load(str(Path(mask_override).expanduser().resolve(strict=True)))
+                geometry(custom)
+                grid(image, custom)
+                if len(custom.shape) != 3:
+                    raise ValueError("Custom mask must be a 3D image.")
+                data = np.asarray(custom.dataobj)
+                if not np.isin(data, [0, 1]).all():
+                    raise ValueError("Custom mask must be binary.")
+                write_image(data, image, work / "brain_mask.nii.gz")
+            else:
+                bet_args = ["reference.nii.gz", "brain", "-m"]
+                if bet_threshold is not None:
+                    bet_args += ["-f", str(bet_threshold)]
+                run(tools["bet"], bet_args, work, env)
             mask_image = nib.load(str(work / "brain_mask.nii.gz"))
             grid(image, mask_image)
             mask = np.asarray(mask_image.dataobj)
@@ -277,7 +351,10 @@ def correct(a):
             for name in ("acqparams.txt", "index.txt", "brain_mask.nii.gz"):
                 shutil.copy2(work / name, qc / name)
             manifest = {"version": 1, "mode": a.mode, "primary": a.primary, "reverse": a.reverse or None,
-                        "volume_count": count, "source_ranges": [{"source": a.primary, "start": 0, "stop": primary_count}] + ([{"source": a.reverse, "start": primary_count, "stop": count}] if joint else []), "primary_b0_index": int(b0[0]), "reverse_b0_index": reverse_index,
+                        "volume_count": count, "source_ranges": [{"source": a.primary, "start": 0, "stop": primary_count}] + ([{"source": a.reverse, "start": primary_count, "stop": count}] if joint else []), "primary_b0_index": primary_index, "reverse_b0_index": reverse_index,
+                        "topup_config": config if reverse is not None else None,
+                        "bet_threshold": bet_threshold, "custom_mask": bool(options.get("mask")),
+                        "manual_acquisition_fields": {key: sorted(value) for key, value in overrides.items()},
                         "phase_encoding": rows, "threads": threads,
                         "shell_range": shell_range, "shell_mode": shell_mode,
                         "shell_protocol_confirmed": getattr(a, "confirm_shells", False),
@@ -302,6 +379,7 @@ def main():
     p.add_argument("--shell-mode", choices=["auto", "manual"], default="auto")
     p.add_argument("--shell-range", type=int)
     p.add_argument("--confirm-shells", action="store_true")
+    p.add_argument("--manual-options", type=json.loads, default={})
     p.add_argument("--output", type=Path, required=True)
     try:
         correct(p.parse_args())

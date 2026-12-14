@@ -4097,7 +4097,7 @@ class CoCANoTAPI:
         }:
             self.imaging_stage_state["review"] = "not_started"
 
-    def _dwi_screen_current(self):
+    def _dwi_screen_current(self, overrides=None):
         from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
         from ImagingPipeline.scripts.dicom_series import verified_selection
         config = load_imaging_config()
@@ -4114,9 +4114,8 @@ class CoCANoTAPI:
             raise ValueError("No matching prepared acquisitions.")
         rows = scan_acquisitions(stages["converted"], stages["scrubbed"],
                                  [p.relative_to(stages["converted"]) for p in paths],
-                                 prepared_only=True)
-        return [row for row in rows if row["classification"] != "no_evidence"
-                or row["manual_reference_possible"]]
+                                 prepared_only=True, overrides=overrides)
+        return rows
 
     @_imaging_serialized(idle=True)
     def imaging_dwi_candidates(self):
@@ -4125,15 +4124,16 @@ class CoCANoTAPI:
     @_imaging_serialized(idle=True)
     def imaging_dwi_plan(self, payload):
         from ImagingPipeline.scripts.dwi_import import plan_correction
-        return plan_correction(self._dwi_screen_current(), **payload)
+        options = payload.get("manual_options") or {}
+        return plan_correction(self._dwi_screen_current(options.get("acquisitions")), **payload)
 
     def imaging_dwi_pick_file(self, kind):
-        if kind not in {"image", "bval", "bvec", "metadata"}:
+        if kind not in {"image", "bval", "bvec", "metadata", "mask"}:
             raise ValueError("Unsupported file type.")
         if self._window is None:
             return None
         patterns = {"image": "NIfTI (*.nii;*.nii.gz)", "bval": "B-values (*.bval)",
-                    "bvec": "B-vectors (*.bvec;*.eddy_rotated_bvecs)", "metadata": "JSON (*.json)"}
+                    "bvec": "B-vectors (*.bvec;*.eddy_rotated_bvecs)", "metadata": "JSON (*.json)", "mask": "NIfTI (*.nii;*.nii.gz)"}
         selected = self._window.create_file_dialog(webview.FileDialog.OPEN,
             allow_multiple=False, file_types=(patterns[kind], "All files (*.*)"))
         return (selected if isinstance(selected, str) else selected[0]) if selected else None
@@ -4192,13 +4192,15 @@ class CoCANoTAPI:
             if self.imaging_stage_state.get("scrub") != "complete":
                 raise ValueError("Complete Step 3B before experimental correction.")
             plan_args = payload["plan"]
-            plan = plan_correction(self._dwi_screen_current(), **plan_args)
+            options = plan_args.get("manual_options") or {}
+            plan = plan_correction(self._dwi_screen_current(options.get("acquisitions")), **plan_args)
             tools_for(plan["method"])
             sources = [row["source"] for row in plan["source_ranges"]]
             dependencies = list(dict.fromkeys(sources + ([plan["reverse"]] if plan["reverse"] else [])))
             args = ["--prepared-root", str(stages["converted"]), "--scrubbed-root", str(stages["scrubbed"]),
                     "--primary", plan["primary"], "--mode", plan["method"],
-                    "--shell-mode", plan_args.get("shell_mode", "auto")]
+                    "--shell-mode", plan_args.get("shell_mode", "auto"),
+                    "--manual-options", json.dumps(options, allow_nan=False)]
             if plan["reverse"]:
                 args += ["--reverse", plan["reverse"]]
             if plan_args.get("shell_mode") == "manual":

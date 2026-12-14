@@ -12,7 +12,7 @@ import numpy as np
 
 from ImagingPipeline.scripts.dwi_correction import (
     B0_MAX, acquisition_row, bvalues, companion, geometry, gradients, grid,
-    metadata_for, scrubbed_image, contained,
+    metadata_for, scrubbed_image, contained, acquisition_metadata, gradient_path,
 )
 
 DIFFUSION_HINT = re.compile(r"(?:^|[^a-z0-9])(?:dwi|dti|diffusion|diff|dwmri|diffusionweighted|dwm|dki|b0|bzero)(?:[^a-z0-9]|$)", re.I)
@@ -27,10 +27,10 @@ def check_sidecar_size(path):
         raise ValueError("Sidecar exceeds the screening size limit.")
 
 
-def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only=False):
+def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only=False, override=None):
     """Return public-to-local-UI details and a lazy image for spatial pairing."""
     source = Path(prepared_root) / relative
-    bval, bvec = companion(source, ".bval"), companion(source, ".bvec")
+    bval, bvec = gradient_path(source, ".bval", override), gradient_path(source, ".bvec", override)
     has_bval, has_bvec = bval.is_file(), bvec.is_file()
     row = {"value": str(relative), "classification": "unknown", "role": "review",
            "has_gradients": has_bval and has_bvec, "volumes": None, "shape": [],
@@ -56,8 +56,9 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
     row["voxel_sizes"] = [float(v) for v in image.header.get_zooms()[:3]]
     metadata = {}
     try:
-        check_sidecar_size(companion(clean, ".json"))
-        metadata = metadata_for(clean)
+        if companion(clean, ".json").is_file():
+            check_sidecar_size(companion(clean, ".json"))
+        metadata = acquisition_metadata(clean, override)
     except (OSError, ValueError, RuntimeError):
         pass
     # Metadata is examined locally; do not return free text or PHI.
@@ -145,9 +146,10 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
     return row, image, acq
 
 
-def scan_acquisitions(prepared_root, scrubbed_root, relative_paths, *, prepared_only=False):
+def scan_acquisitions(prepared_root, scrubbed_root, relative_paths, *, prepared_only=False, overrides=None):
     """Screen verified paths once. Pair by shape and opposite PE, then affine."""
-    items = [inspect_acquisition(prepared_root, scrubbed_root, rel, prepared_only=prepared_only) for rel in relative_paths]
+    overrides = overrides or {}
+    items = [inspect_acquisition(prepared_root, scrubbed_root, rel, prepared_only=prepared_only, override=overrides.get(str(rel))) for rel in relative_paths]
     refs = defaultdict(list)
     for row, image, acq in items:
         if image is not None and acq is not None and (row["reference_ready"] or row["manual_reference_possible"]):
