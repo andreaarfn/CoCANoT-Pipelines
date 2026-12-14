@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import ProcessingModeControl from "./ProcessingModeControl";
 import {
   Activity,
   ArrowLeft,
@@ -2544,6 +2545,7 @@ function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bi
   return (
     <section className={styles.resourcePanel}>
       <h3>{disksOnly ? "Output storage" : "System resources"}</h3>
+      {!disksOnly && <ProcessingModeControl resources={r} />}
       {r?.error ? <div role="status">Resource readings unavailable</div> :
         <div className={styles.resourceGrid}>
           {disksOnly ? <>
@@ -2556,10 +2558,10 @@ function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bi
             </div>
             <div className={styles.resourceMetric}>
               <span>CPU usage</span><strong>{r?.cpu == null ? "—" : `${Math.round(r.cpu)}%`}</strong>
-              <small>{r?.cpu_cores ? `${r.cpu_cores} logical cores` : "—"}</small>
+              <small>{r?.cpu_cores ? `${r.physical_cores ?? "—"} physical · ${r.cpu_cores} logical cores` : "—"}</small>
             </div>
             <div className={styles.resourceMetric}>
-              <span>Processing threads</span><strong>{r?.threads ?? "—"}</strong>
+              <span>Processing thread budget</span><strong>{r?.threads ?? "—"}</strong>
             </div>
             {disk("Available storage", r?.system_disk)}
           </>}
