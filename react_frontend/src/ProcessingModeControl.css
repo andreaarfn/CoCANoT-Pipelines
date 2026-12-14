@@ -1,0 +1,8 @@
+.cocanot-mode{display:flex;flex-direction:column;gap:6px;margin:8px 0 14px;color:#344d63;font-size:13px}
+.cocanot-mode-heading{display:flex;align-items:center;gap:5px}
+.cocanot-mode-options{display:flex;flex-wrap:wrap;gap:4px}
+.cocanot-mode .cocanot-mode-options button{font:inherit;padding:6px 12px;border:1px solid #d5e2eb;background:white;color:#344d63;border-radius:6px;cursor:pointer}
+.cocanot-mode .cocanot-mode-options button[aria-pressed=true]{background:#e2edf5;border-color:#367eae;color:#244d70;font-weight:650}
+.cocanot-mode button:disabled{opacity:.55;cursor:default}
+.cocanot-mode .cocanot-mode-help{display:inline-flex;padding:3px;border:0;background:transparent;color:#526c80;cursor:pointer}
+.cocanot-mode small{font-size:12px;line-height:1.45;color:#526c80}
