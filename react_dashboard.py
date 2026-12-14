@@ -4129,14 +4129,24 @@ class CoCANoTAPI:
 
     def imaging_dwi_pick_file(self, kind):
         if kind not in {"image", "bval", "bvec", "metadata", "mask"}:
-            raise ValueError("Unsupported file type.")
+            return {"ok": False, "message": "Unsupported file type."}
         if self._window is None:
-            return None
-        patterns = {"image": "NIfTI (*.nii;*.nii.gz)", "bval": "B-values (*.bval)",
-                    "bvec": "B-vectors (*.bvec;*.eddy_rotated_bvecs)", "metadata": "JSON (*.json)", "mask": "NIfTI (*.nii;*.nii.gz)"}
-        selected = self._window.create_file_dialog(webview.FileDialog.OPEN,
-            allow_multiple=False, file_types=(patterns[kind], "All files (*.*)"))
-        return (selected if isinstance(selected, str) else selected[0]) if selected else None
+            return {"ok": False, "message": "The application window is unavailable."}
+        # Use the same plain filter labels and suffix patterns as the other
+        # desktop pickers. FSL sidecars may also have nonstandard extensions.
+        patterns = {"image": "NIfTI files (*.nii;*.gz)", "bval": "B values (*.bval;*.bvals;*.txt)",
+                    "bvec": "B vectors (*.bvec;*.bvecs;*.eddy_rotated_bvecs;*.txt)",
+                    "metadata": "JSON files (*.json)", "mask": "NIfTI files (*.nii;*.gz)"}
+        try:
+            selected = self._window.create_file_dialog(
+                webview.FileDialog.OPEN, allow_multiple=False,
+                file_types=(patterns[kind], "All files (*.*)"),
+            )
+        except Exception as exc:
+            return {"ok": False, "message": f"Could not open the file picker: {exc}"}
+        if not selected:
+            return {"ok": True, "path": None}
+        return {"ok": True, "path": str(selected if isinstance(selected, str) else selected[0])}
 
     @_imaging_serialized(idle=True)
     def imaging_dwi_inspect_import(self, payload):

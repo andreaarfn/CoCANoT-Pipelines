@@ -80,8 +80,12 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
     setPrimary(value);setResult(null);setReverse("");setConfirmReverse(false);setConfirmShells(false);
     setMethod("");setConfirmJoint(false);setManual({});
   }
+  async function browse(kind){
+    const result=check(await api().imaging_dwi_pick_file(kind));
+    return typeof result==="string"?result:result?.path||null;
+  }
   async function pick(kind){
-    await run(()=>api().imaging_dwi_pick_file(kind),value=>{
+    await run(()=>browse(kind),value=>{
       if(value)setFiles(old=>kind==="image"?{image:value}:{...old,[kind]:value});
     });
   }
@@ -107,6 +111,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
     <label className={styles.metadataField}><span>Workflow</span><select disabled={disabled} value={choice} onChange={e=>onChoiceChange(e.target.value)}><option value="">Select workflow</option><option value="local">Preprocess on CoCANoT</option><option value="import">Import preprocessed DWI</option></select></label>
     {choice==="import"&&<section className={styles.dwiForm}>
       <h4>Imported files</h4>
+      {error&&<div className={styles.problemBox} role="alert">{error}</div>}
       <div className={styles.dwiFields}>
         {[["image","Preprocessed NIfTI"],["bval","B-values"],["bvec","Corrected b-vectors"],["metadata","Processing JSON (optional)"]].map(([kind,label])=><div key={kind} className={styles.field}>
           <span>{label}</span><div className={styles.dwiFileInput}>
@@ -142,6 +147,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
       {method==="topup_eddy"&&reverseRow?.volumes===1&&!reverseRow?.b_values?.length&&!overrides[reverse]?.bval&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmReverse} onChange={e=>{setConfirmReverse(e.target.checked);setResult(null);}}/> Confirm the selected reference is a b0 image (required if b-values are missing).</label>}
       {selected&&method&&<div className={styles.dwiForm}>
         <h4>Acquisition parameters</h4>
+        {error&&<div className={styles.problemBox} role="alert">{error}</div>}
         {[primary,...(usesReference&&reverse?[reverse]:[])].map((key,i)=>{
           const row=rows.find(item=>item.value===key);
           const values=overrides[key]||{};
@@ -153,7 +159,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
                   <option value="">Use source metadata</option>{["i","i-","j","j-","k","k-"].map(v=><option key={v}>{v}</option>)}
                 </select></label>
               <label className={styles.metadataField}><span>Total readout time (s)</span><input type="number" min="0" step="any" disabled={disabled} placeholder={row?.readout_time==null?"Missing — enter value":String(row.readout_time)} value={values.readout_time??""} onChange={e=>editOverride(key,"readout_time",e.target.value)}/></label>
-              {["bval","bvec"].map(kind=><div className={styles.field} key={kind}><span>{kind==="bval"?"B-values":"B-vectors"} override</span><div className={styles.dwiFileInput}><input readOnly aria-label={kind+" override for "+name(key)} value={values[kind]?name(values[kind]):""} placeholder="Use source sidecar"/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>api().imaging_dwi_pick_file(kind),value=>{if(value)editOverride(key,kind,value);})}>Browse…</button>{values[kind]&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editOverride(key,kind,"")}>Reset</button>}</div></div>)}
+              {["bval","bvec"].map(kind=><div className={styles.field} key={kind}><span>{kind==="bval"?"B-values":"B-vectors"} override</span><div className={styles.dwiFileInput}><input readOnly aria-label={kind+" override for "+name(key)} value={values[kind]?name(values[kind]):""} placeholder="Use source sidecar"/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>browse(kind),value=>{if(value)editOverride(key,kind,value);})}>Browse…</button>{values[kind]&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editOverride(key,kind,"")}>Reset</button>}</div></div>)}
               <label className={styles.metadataField}><span>Baseline volume index (0-based)</span><input type="number" min="0" max={Math.max(0,(row?.volumes||1)-1)} step="1" disabled={disabled} placeholder="First validated b0" value={manual[i?"reverse_b0":"primary_b0"]??""} onChange={e=>editManual(i?"reverse_b0":"primary_b0",e.target.value)}/><small>Source b0 indices: {row?.b0_indices?.join(", ")||"none reported"}</small></label>
             </div>
           </div>;
@@ -163,7 +169,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
           <label className={styles.metadataField}><span>Shell tolerance (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled||!selected} placeholder="FSL default" value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>
           {usesReference&&<label className={styles.metadataField}><span>TOPUP configuration</span><select disabled={disabled} value={manual.topup_config||""} onChange={e=>editManual("topup_config",e.target.value)}><option value="">Use dimension-compatible default</option>{["b02b0_1.cnf","b02b0_2.cnf","b02b0_4.cnf"].map(v=><option key={v}>{v}</option>)}</select></label>}
           <label className={styles.metadataField}><span>BET fractional intensity threshold</span><input type="number" min="0" max="1" step="0.01" disabled={disabled||!!manual.mask} value={manual.bet_threshold??""} placeholder="FSL default" onChange={e=>editManual("bet_threshold",e.target.value)}/></label>
-          <div className={styles.field}><span>Custom binary brain mask</span><div className={styles.dwiFileInput}><input readOnly aria-label="Custom brain mask" placeholder="Generate with BET" value={manual.mask?name(manual.mask):""}/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>api().imaging_dwi_pick_file("mask"),value=>{if(value)editManual("mask",value);})}>Browse…</button>{manual.mask&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editManual("mask","")}>Reset</button>}</div></div>
+          <div className={styles.field}><span>Custom binary brain mask</span><div className={styles.dwiFileInput}><input readOnly aria-label="Custom brain mask" placeholder="Generate with BET" value={manual.mask?name(manual.mask):""}/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>browse("mask"),value=>{if(value)editManual("mask",value);})}>Browse…</button>{manual.mask&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editManual("mask","")}>Reset</button>}</div></div>
           <label className={styles.metadataField}><span>CPU threads (within current budget)</span><input type="number" min="1" step="1" disabled={disabled} value={manual.threads??""} placeholder="Current processing budget" onChange={e=>editManual("threads",e.target.value)}/></label>
         </div>}
       </div>}
@@ -179,7 +185,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
       <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||!associationConfirmed||!experimental||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
     </div>}
     {group.jobId&&!dwiComplete&&<div className={styles.infoStrip} role="status">See Pipeline Log for processing status.</div>}
-    {error&&<div className={styles.problemBox} role="alert">{error}</div>}
+    {error&&choice!=="import"&&!(selected&&method)&&<div className={styles.problemBox} role="alert">{error}</div>}
     </div>}
     </div>
   </section>;
