@@ -37,8 +37,24 @@ def inspect_video(path: str) -> dict:
     duration = float(data.get("format", {}).get("duration") or video.get("duration") or 0)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Video duration is unavailable.")
+    def positive_rate(value):
+        try:
+            text = str(value)
+            if "/" in text:
+                numerator, denominator = text.split("/", 1)
+                rate = float(numerator) / float(denominator)
+            else:
+                rate = float(text)
+            return rate if math.isfinite(rate) and rate > 0 else None
+        except (ValueError, TypeError, ZeroDivisionError):
+            return None
+
     return {"path": str(source), "name": source.name, "duration": duration,
             "width": int(video.get("width") or 0), "height": int(video.get("height") or 0),
+            "size_bytes": source.stat().st_size,
+            "fps": positive_rate(video.get("avg_frame_rate")) or positive_rate(video.get("r_frame_rate")),
+            "codec": str(video.get("codec_name") or ""),
+            "bitrate": positive_rate(video.get("bit_rate")),
             "audio": any(s.get("codec_type") == "audio" for s in data.get("streams", []))}
 
 
