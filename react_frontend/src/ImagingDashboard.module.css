@@ -3763,3 +3763,5 @@
 .dwiSourceChoices > label:last-child { border-bottom: 0; }
 .dwiSourceChoices > label > span { min-width: 0; overflow-wrap: anywhere; }
 .dwiSourceChoices > .dwiOptional { padding: 10px; }
+
+.dwiPreviewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.dwiPreviewGrid>div{display:grid;gap:6px;min-width:0;color:#344d63;font-size:12px}.dwiPreviewGrid img{width:100%;height:210px;object-fit:contain;background:#111827;border-radius:7px}.dwiSourceChoices>div{padding:8px 10px;overflow-wrap:anywhere;border-bottom:1px solid #edf1f4}
