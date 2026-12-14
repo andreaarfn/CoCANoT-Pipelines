@@ -66,7 +66,7 @@ export function useProcessingBudget(resources) {
   return "—";
 }
 export default function ProcessingModeControl({ resources }) {
-  const {mode,budgets,saving,error} = useSyncExternalStore(subscribe,getSnapshot,getSnapshot);
+  const {mode,saving,error} = useSyncExternalStore(subscribe,getSnapshot,getSnapshot);
   const [help,setHelp] = useState(false);
   useEffect(()=>hydrate(resources),[resources]);
   return <div className="cocanot-mode">
@@ -75,9 +75,9 @@ export default function ProcessingModeControl({ resources }) {
       {saving && <small role="status">Saving…</small>}
     </div>
     <div className="cocanot-mode-options" role="group" aria-label="Processing mode">
-      {["eco","balanced","performance"].map(value=><button type="button" key={value} aria-pressed={mode===value} disabled={!mode} onClick={()=>choose(value)}>{value[0].toUpperCase()+value.slice(1)}{Number.isInteger(budgets?.[value]) ? ` · ${budgets[value]}` : ""}</button>)}
+      {["eco","balanced","performance"].map(value=><button type="button" key={value} aria-pressed={mode===value} disabled={!mode} onClick={()=>choose(value)}>{value[0].toUpperCase()+value.slice(1)}</button>)}
     </div>
-    {help && <small>Eco: 25%, Balanced: 50%, Performance: 80% of available physical cores, rounded down with at least one thread. Actual allocations depend on the operation. Numbers on the buttons are the intended thread budgets. Small CPUs may have identical budgets in different modes. Applies to new jobs after saving; memory safeguards remain unchanged.</small>}
+    {help && <small>Eco: 25%, Balanced: 50%, Performance: 80% of available physical cores, rounded down with at least one thread. Actual allocations depend on the operation. Small CPUs may have identical budgets in different modes. Applies to new jobs after saving; memory safeguards remain unchanged.</small>}
     {error && <small role="alert">{error}</small>}
   </div>;
 }
