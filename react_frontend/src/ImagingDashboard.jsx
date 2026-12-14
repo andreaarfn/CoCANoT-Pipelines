@@ -102,9 +102,9 @@ export default function ImagingDashboard({
   const currentDwi=dwiGate.key===dwiSelectionKey?dwiGate:{choice:"skip",groups:[]};
   const dwiComplete=currentDwi.groups.length>0&&currentDwi.groups.every(g=>g.complete);
   const dwiBlocked=currentDwi.choice!=="skip"&&!dwiComplete;
-  function newDwiGroup(choice){return {id:String(++dwiNextGroup.current),choice,sources:[],jobId:"",complete:false};}
+  function newDwiGroup(choice){return {id:String(++dwiNextGroup.current),choice,sources:[],confirmed:false,revision:0,jobId:"",complete:false};}
   function changeDwiChoice(choice){
-    const initial=newDwiGroup("local");
+    const initial=newDwiGroup("");
     setDwiGate(old=>{
       const state=old.key===dwiSelectionKey?old:{key:dwiSelectionKey,choice:"skip",groups:[]};
       return {...state,choice,groups:choice==="skip"?state.groups:state.groups.length?state.groups:[initial]};

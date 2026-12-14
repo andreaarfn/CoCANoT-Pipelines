@@ -12,14 +12,13 @@ function check(result) {
   }
   return result;
 }
-function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDwiStarted,onDwiInvalidated,onSourcesChange,onRemove,onChoiceChange}) {
+function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidated,onChoiceChange}) {
   const [expanded,setExpanded]=useState(!group.complete);
   const dwiComplete=group.complete;
-  const [associationConfirmed,setAssociationConfirmed]=useState(false);
-  const [rows,setRows]=useState(null);
-  const [primary,setPrimary]=useState(choice==="local"?group.sources?.[0]||"":"");
+  const associationConfirmed=group.confirmed===true;
+  const [primary,setPrimary]=useState("");
   const [method,setMethod]=useState("");
-  const [reverse,setReverse]=useState(choice==="local"?group.sources?.[1]||"":"");
+  const [reverse,setReverse]=useState("");
   const [confirmReverse,setConfirmReverse]=useState(false);
   const [shellRange,setShellRange]=useState("");
   const shellMode=shellRange.trim()===""?"default":"manual";
@@ -33,7 +32,7 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
   function editManual(field,value){setManual(old=>({...old,[field]:value}));setResult(null);setExperimental(false);onDwiInvalidated();}
   const selectedOverrides=()=>Object.fromEntries([primary,reverse].filter(Boolean).map(key=>[key,Object.fromEntries(Object.entries(overrides[key]||{}).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,k==="readout_time"?Number(v):v]))]));
   const manualOptions=()=>({...Object.fromEntries(Object.entries(manual).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,["primary_b0","reverse_b0","threads","bet_threshold"].includes(k)?Number(v):v])),acquisitions:selectedOverrides()});
-  const [originals,setOriginals]=useState(choice==="import"?group.sources||[]:[]);
+  const originals=group.sources;
   const [confirmJoint,setConfirmJoint]=useState(false);
   const [result,setResult]=useState(null);
   const [error,setError]=useState("");
@@ -54,51 +53,20 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
     generation.current++;
     return ()=>{generation.current++;};
   },[]);
-  function reset(){
-    setScanRetry(0);setScanDeferred(false);setScanFailed(false);
-    setShowAll(false);setRows(null);setPrimary("");setMethod("");setReverse("");setConfirmReverse(false);setConfirmJoint(false);setConfirmShells(false);setExperimental(false);setResult(null);setOriginals([]);setFiles({});setOverrides({});setManual({});setError("");setAssociationConfirmed(false);
-  }
-  async function run(action,commit,{isScan=false}={}) {
+  async function run(action,commit) {
     if(request.current)return;
     request.current=true;setPending(true);setError("");setResult(null);
-    if (!isScan) onDwiInvalidated();
     const current=generation.current;
-    try{
-      let value;
-      for(let attempt=0;;attempt++){
-        if(current!==generation.current || (isScan && busyRef.current))return;
-        try{value=check(await action());break;}
-        catch(e){
-          // Only read-only acquisition detection is retried. Never retry a
-          // processing launch or another mutation automatically.
-          if(!isScan || !e.requestConflict)throw e;
-          if(current!==generation.current)return;
-          setScanDeferred(true);
-          if(attempt>=4){setScanRetry(n=>n+1);return;}
-          await new Promise(resolve=>window.setTimeout(resolve,Math.min(2500,500*(attempt+1))));
-        }
-      }
-      if(current===generation.current){if(isScan){setScanDeferred(false);setScanFailed(false);}commit(value);}
-    }catch(e){if(current===generation.current){if(isScan){setScanDeferred(false);setScanFailed(true);}setError(String(e?.message || e));}}
+    try{const value=check(await action());if(current===generation.current)commit(value);}
+    catch(e){if(current===generation.current)setError(String(e?.message||e));}
     finally{request.current=false;setPending(false);}
   }
-  function scan(){
-    setScanFailed(false);
-    return run(()=>api().imaging_dwi_candidates(),value=>{setRows(value.rows);},{isScan:true});
-  }
-  useEffect(()=>{
-    if(!ready||!expanded||dwiComplete||choice==="skip"||busy||pending||scanFailed||(rows!==null&&!scanDeferred))return;
-    const timer=window.setTimeout(()=>{if(!request.current)void scan();},scanDeferred?2000:350);
-    return ()=>window.clearTimeout(timer);
-  },[ready,expanded,dwiComplete,choice,busy,pending,selectionKey,rows,scanRetry,scanDeferred,scanFailed]);
   const selected=rows?.find(row=>row.value===primary);
-  const candidates=(rows||[]).filter(row=>!excluded.includes(row.value)&& (row.classification==="diffusion"||(showAll&&row.volumes>1)));
-  const visibleRows=(rows||[]).filter(row=>showAll||row.classification==="diffusion"||row.classification==="baseline"||row.classification==="possible_diffusion"||row.manual_reference_possible||row.value===primary||row.value===reverse||originals.includes(row.value));
-  const selectable=visibleRows.filter(row=>row.volumes>1&&!excluded.includes(row.value));
+  const selectable=(rows||[]).filter(row=>group.sources.includes(row.value)&&row.volumes>1);
   const joint=method==="topup_eddy_joint";
   const reverseRow=rows?.find(row=>row.value===reverse);
   const usesReference=method!==""&&method!=="eddy_only";
-  const references=visibleRows.filter(row=>row.value!==primary&&!excluded.includes(row.value));
+  const references=(rows||[]).filter(row=>group.sources.includes(row.value)&&row.value!==primary);
   function changePrimary(value){
     setPrimary(value);setResult(null);setReverse("");setConfirmReverse(false);setConfirmShells(false);
     setMethod("");setConfirmJoint(false);setManual({});
@@ -109,11 +77,7 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
     });
   }
   const disabled=busy||pending||dwiComplete;
-  const sources=choice==="import"?originals:[primary,reverse].filter(Boolean);
-  const sourceKey=JSON.stringify(sources);
-  const sourceConflict=sources.some(key=>excluded.includes(key));
-  const lastSourceKey=useRef(sourceKey);
-  useEffect(()=>{if(lastSourceKey.current!==sourceKey){lastSourceKey.current=sourceKey;setAssociationConfirmed(false);setResult(null);setExperimental(false);onSourcesChange(sources);}},[sourceKey]);
+  const sourceConflict=choice==="local"&&(!primary||group.sources.length!==(usesReference?2:1)||!group.sources.includes(primary)||(usesReference&&(!reverse||!group.sources.includes(reverse)||reverse===primary)));
   const configurationKey=JSON.stringify([choice,primary,method,reverse,confirmReverse,confirmJoint,shellMode,shellRange,confirmShells,files,originals,overrides,manual]);
   const previousConfiguration=useRef(configurationKey);
   useEffect(()=>{
@@ -127,39 +91,13 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
     <div className={styles.dwiPanelHeading}>
       <button type="button" className={styles.secondaryButton} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>} Group {group.number}</button>
       <span className={styles.dwiOptional}>{dwiComplete?"Complete":group.jobId?(busy?"Processing":"Check Pipeline Log / retry"):result?.status==="configuration_only"||result?.status==="header_and_gradients_validated"?"Validated":"Not configured"}</span>
-      <button type="button" className={styles.secondaryButton} disabled={busy||pending||!!group.jobId&&!dwiComplete} onClick={onRemove}>Remove</button>
     </div>
-    {!expanded&&group.sources?.length>0&&<div className={styles.dwiGroupSummary}>{group.sources.map(key=>name(key)).join(" · ")}</div>}
+    <div className={styles.dwiGroupSummary}>{group.sources.map(key=>name(key)).join(" · ")}</div>
     <div hidden={!expanded}>
-    {dwiComplete?<div className={styles.dwiFormFooter}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={()=>{reset();onSourcesChange([]);onDwiInvalidated();}}>Reconfigure</button></div>:<div className={styles.dwiGroupContent}>
-    <label className={styles.metadataField}><span>Workflow</span><select disabled={disabled} value={choice} onChange={e=>{reset();onSourcesChange([]);onChoiceChange(e.target.value);}}><option value="local">Preprocess on CoCANoT</option><option value="import">Import preprocessed DWI</option></select></label>
-    {choice!=="skip"&&<section className={styles.dwiAcquisitions}>
-      <div className={styles.dwiPanelHeading}>
-        <h4>Available acquisitions{rows!==null?" ("+visibleRows.filter(row=>!excluded.includes(row.value)).length+")":""}</h4>
-        <label className={styles.dwiShowAll}><input type="checkbox" checked={showAll} disabled={disabled} onChange={e=>setShowAll(e.target.checked)}/> Show all acquisitions</label>
-        <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}><RefreshCw size={13}/> {pending&&rows===null?"Loading…":"Refresh"}</button>
-      </div>
-      <div className={styles.tableWrapper}>
-        <table className={styles.table}>
-          <thead><tr><th>Acquisition</th><th>Type</th><th>Volumes</th><th>b0</th><th>Phase encoding</th><th>Readout (s)</th></tr></thead>
-          <tbody>{!visibleRows.length?<tr><td colSpan={6} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Reading acquisition metadata…":"Loading acquisitions…"):"No acquisitions available"}</td></tr>:visibleRows.filter(row=>!excluded.includes(row.value)).map(row=><tr key={row.value} className={(primary===row.value||reverse===row.value)&&choice==="local"?styles.dwiSelectedRow:undefined}>
-            <td className={styles.dwiFilename}><strong title={row.value}>{name(row.value)}</strong>{row.issues?.length>0&&<details className={styles.dwiIssues}><summary>{row.issues.length} issue{row.issues.length===1?"":"s"}</summary><ul>{row.issues.map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</td>
-            <td>{{diffusion:"DWI",baseline:"b0 reference",possible_diffusion:"Possible DWI",unknown:"Unknown",no_evidence:"No diffusion metadata"}[row.classification]||row.classification}</td>
-            <td>{row.volumes??"—"}</td><td>{row.b0_count??"—"}</td><td>{row.phase_encoding??"—"}</td><td title={String(row.readout_time??"")}>{row.readout_time==null?"—":Number(row.readout_time.toPrecision(7)).toString()}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-    </section>}
+    {dwiComplete?<div className={styles.dwiFormFooter}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={onDwiInvalidated}>Reconfigure</button></div>:<div className={styles.dwiGroupContent}>
+    <label className={styles.metadataField}><span>Workflow</span><select disabled={disabled} value={choice} onChange={e=>onChoiceChange(e.target.value)}><option value="">Select workflow</option><option value="local">Preprocess on CoCANoT</option><option value="import">Import preprocessed DWI</option></select></label>
     {choice==="import"&&<section className={styles.dwiForm}>
       <h4>Imported files</h4>
-      <div className={styles.metadataField}><span>Associated original acquisitions ({originals.length})</span>
-        <div className={styles.dwiSourceChoices}>
-          {candidates.length===0?<span className={styles.dwiOptional}>No original DWI available</span>:candidates.map(row=><label className={styles.checkbox} key={row.value}>
-            <input type="checkbox" disabled={disabled} checked={originals.includes(row.value)} onChange={e=>{setOriginals(old=>e.target.checked?[...old,row.value]:old.filter(key=>key!==row.value));setResult(null);}}/>
-            <span title={row.value}>{name(row.value)}</span>
-          </label>)}
-        </div>
-      </div>
       <div className={styles.dwiFields}>
         {[["image","Preprocessed NIfTI"],["bval","B-values"],["bvec","Corrected b-vectors"],["metadata","Processing JSON (optional)"]].map(([kind,label])=><div key={kind} className={styles.field}>
           <span>{label}</span><div className={styles.dwiFileInput}>
@@ -179,7 +117,7 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
     </section>}
     {choice==="local"&&<section className={styles.dwiForm}>
       <h4>Correction configuration</h4>
-      <p className={styles.dwiOptional}>Select acquisitions from the same patient and imaging session.</p>
+
       <div className={styles.dwiFields}>
         <label className={styles.metadataField}><span>{joint?"First DWI acquisition":"Primary DWI"}</span><select disabled={disabled} value={primary} onChange={e=>changePrimary(e.target.value)}>
           <option value="">Select acquisition</option>{selectable.map(row=><option value={row.value} key={row.value}>{name(row.value)}</option>)}
@@ -225,8 +163,7 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
       {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range==null?"FSL default":result.shell_range+" s/mm²"}.</div><div>{result.warning}</div></details></div>}
       <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||!method||!selected||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan(planPayload()),setResult)}>Validate configuration</button></div>
     </section>}
-    {sourceConflict&&<div className={styles.problemBox} role="alert">An acquisition is already assigned to another group.</div>}
-    {sources.length>0&&<label className={styles.checkbox}><input type="checkbox" checked={associationConfirmed} disabled={disabled} onChange={e=>setAssociationConfirmed(e.target.checked)}/> I confirm these acquisitions belong to the same patient and imaging session.</label>}
+    {choice==="local"&&method&&sourceConflict&&<div className={styles.problemBox} role="alert">Select a correction method and acquisition roles that use every acquisition in this group. Edit the group if needed.</div>}
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
       <div className={styles.infoStrip}>Experimental workflow. Use approved test data only; preprocessing and privacy review are required.</div>
       <label className={styles.checkbox}><input type="checkbox" checked={experimental} disabled={disabled} onChange={e=>setExperimental(e.target.checked)}/> I confirm experimental processing.</label>
@@ -241,26 +178,45 @@ function DwiGroup({ready,scrubReady,busy,selectionKey,choice,group,excluded,onDw
 
 export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,choice,groups,onChoiceChange,onGroupAdd,onGroupRemove,onGroupUpdate,dwiComplete}) {
   const [expanded,setExpanded]=useState(false);
+  const [rows,setRows]=useState(null);
+  const [showAll,setShowAll]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState("");
+  const [editing,setEditing]=useState(true);
+  const generation=useRef(0);
+  useEffect(()=>{generation.current++;setRows(null);setEditing(true);setError("");setLoading(false);},[selectionKey,ready]);
+  async function scan(){
+    const current=generation.current;setLoading(true);setError("");
+    try{const data=check(await api().imaging_dwi_candidates());if(current===generation.current)setRows(data.rows);}
+    catch(e){if(current===generation.current)setError(String(e?.message||e));}
+    finally{if(current===generation.current)setLoading(false);}
+  }
+  useEffect(()=>{if(ready&&expanded&&choice!=="skip"&&!busy&&rows===null&&!loading&&!error)void scan();},[ready,expanded,choice,busy,rows,loading,error]);
+  const visible=(rows||[]).filter(row=>showAll||["diffusion","baseline","possible_diffusion"].includes(row.classification)||row.manual_reference_possible||groups.some(g=>g.sources.includes(row.value)));
+  const canConfirm=groups.length>0&&groups.every(g=>g.sources.length&&g.confirmed&&g.sources.every(key=>rows?.some(row=>row.value===key)))&&new Set(groups.flatMap(g=>g.sources)).size===groups.flatMap(g=>g.sources).length;
+  function assign(key,id){
+    groups.forEach(g=>{const next=g.id===id?[...new Set([...g.sources,key])]:g.sources.filter(v=>v!==key);if(JSON.stringify(next)!==JSON.stringify(g.sources))onGroupUpdate(g.id,{sources:next,confirmed:false,complete:false,jobId:"",choice:"",revision:(g.revision||0)+1});});
+  }
   return <section className={styles.dwiWorkspace}>
-    <div className={styles.dwiPanelHeading}>
-      <h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
-      {ready?<button type="button" className={styles.secondaryButton} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>} {expanded?"Hide":"Show"} DWI preprocessing</button>:<span className={styles.dwiOptional}>Available after Step 3A</span>}
-    </div>
+    <div className={styles.dwiPanelHeading}><h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
+    {ready?<button type="button" className={styles.secondaryButton} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={15}/>:<ChevronRight size={15}/>} {expanded?"Hide":"Show"} DWI preprocessing</button>:<span className={styles.dwiOptional}>Available after Step 3A</span>}</div>
     <div hidden={!expanded||!ready} className={styles.dwiGroupContent}>
-      <div role="group" aria-label="Preprocessing" className={styles.dwiChoices}>
-        <button type="button" disabled={busy} aria-pressed={choice==="skip"} onClick={()=>onChoiceChange("skip")}>Skip preprocessing</button>
-        <button type="button" disabled={busy} aria-pressed={choice!=="skip"} onClick={()=>onChoiceChange("local")}>Configure preprocessing</button>
-      </div>
+      <div className={styles.dwiChoices}><button type="button" disabled={busy} aria-pressed={choice==="skip"} onClick={()=>onChoiceChange("skip")}>Skip preprocessing</button><button type="button" disabled={busy} aria-pressed={choice!=="skip"} onClick={()=>onChoiceChange("local")}>Configure preprocessing</button></div>
       {choice!=="skip"&&<>
-        <div className={styles.dwiPanelHeading}><h4>Preprocessing groups ({groups.length})</h4><button type="button" className={styles.secondaryButton} disabled={busy} onClick={()=>onGroupAdd("local")}>+ Add group</button></div>
-        <span className={styles.dwiOptional}>Group acquisitions from the same patient and imaging session.</span>
-        {groups.map((group,index)=><DwiGroup key={selectionKey+":"+group.id} ready={ready&&expanded} scrubReady={scrubReady} busy={busy} selectionKey={selectionKey} choice={group.choice} group={{...group,number:index+1}} excluded={groups.filter(g=>g.id!==group.id).flatMap(g=>g.sources||[])}
-          onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})}
-          onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})}
-          onSourcesChange={sources=>onGroupUpdate(group.id,{sources,jobId:"",complete:false})}
-          onChoiceChange={choice=>onGroupUpdate(group.id,{choice,sources:[],jobId:"",complete:false})}
-          onRemove={()=>onGroupRemove(group.id)}/>)}
-        <div className={styles.dwiPanelHeading}><span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete</span><span className={styles.dwiOptional}>{dwiComplete?"Preprocessing complete":"Complete all groups to unlock Step 3D."}</span></div>
+        <div className={styles.dwiPanelHeading}><h4>1. Acquisition groups</h4>{!editing&&<button type="button" className={styles.secondaryButton} disabled={busy} onClick={()=>setEditing(true)}>Edit groups</button>}</div>
+        {editing?<div className={styles.dwiGroupContent}>
+          <span className={styles.dwiOptional}>Assign acquisitions from the same patient and imaging session to a group.</span>
+          <div className={styles.dwiPanelHeading}><button type="button" className={styles.secondaryButton} disabled={busy||loading} onClick={()=>onGroupAdd("")}>+ Add group</button><label className={styles.dwiShowAll}><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/> Show all acquisitions</label><button type="button" className={styles.secondaryButton} disabled={busy||loading} onClick={scan}><RefreshCw size={13}/> Refresh</button></div>
+          <div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Acquisition</th><th>Volumes</th><th>Phase encoding</th><th>Readout (s)</th><th>Group</th></tr></thead><tbody>
+          {visible.map(row=><tr key={row.value}><td title={row.value}>{name(row.value)}</td><td>{row.volumes??"—"}</td><td>{row.phase_encoding??"—"}</td><td>{row.readout_time??"—"}</td><td><select aria-label={"Group for "+name(row.value)} disabled={busy||loading||groups.some(g=>g.sources.includes(row.value)&&g.jobId)} value={groups.find(g=>g.sources.includes(row.value))?.id||""} onChange={e=>assign(row.value,e.target.value)}><option value="">Unassigned</option>{groups.map((g,i)=><option key={g.id} value={g.id} disabled={!!g.jobId}>Group {i+1}</option>)}</select></td></tr>)}
+          {!visible.length&&<tr><td colSpan={5}>{loading?"Loading acquisitions…":"No acquisitions available"}</td></tr>}</tbody></table></div>
+          {groups.map((g,i)=><div className={styles.dwiForm} key={g.id}><div className={styles.dwiPanelHeading}><strong>Group {i+1} · {g.sources.length} acquisitions</strong><button type="button" className={styles.secondaryButton} disabled={busy||!!g.jobId} onClick={()=>onGroupRemove(g.id)}>Remove</button></div><label className={styles.checkbox}><input type="checkbox" disabled={busy||!g.sources.length||!!g.jobId} checked={!!g.confirmed} onChange={e=>onGroupUpdate(g.id,{confirmed:e.target.checked})}/> Same patient and imaging session confirmed</label></div>)}
+          {error&&<div className={styles.problemBox}>{error}</div>}
+          <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={busy||loading||!canConfirm} onClick={()=>setEditing(false)}>Confirm groups</button></div>
+        </div>:<div className={styles.dwiGroupContent}>{groups.map((g,i)=><div key={g.id} className={styles.dwiGroupSummary}>Group {i+1} · {g.sources.map(name).join(" · ")}</div>)}</div>}
+        <div hidden={editing} className={styles.dwiGroupContent}><h4>2. Preprocessing</h4>
+        {groups.filter(g=>g.confirmed).map((group)=><DwiGroup key={selectionKey+":"+group.id+":"+(group.revision||0)+":"+group.choice} rows={rows} scrubReady={scrubReady} busy={busy||editing} choice={group.choice} group={{...group,number:groups.indexOf(group)+1}} onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})} onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})} onChoiceChange={choice=>onGroupUpdate(group.id,{choice,jobId:"",complete:false})}/>)}
+        <span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete{dwiComplete?"":" · Step 3D locked"}</span></div>
       </>}
     </div>
   </section>;
