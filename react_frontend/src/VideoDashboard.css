@@ -234,3 +234,27 @@
 .video-ai-scan-error p{margin:0;overflow-wrap:anywhere}
 
 .video-ai-track-edge{margin:6px 0 0;color:#287654;font-size:12px;font-weight:600}
+
+.video-selection-summary{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+.video-selection-summary>div{display:grid;gap:4px}
+.video-selection-summary>div strong{font-size:19px;color:#244d70}
+.video-selection-summary>div span,.video-selection-summary label{font-size:12px;color:#526c80}
+.video-selection-summary select{font:inherit;border:1px solid #d3dfe9;background:white;border-radius:6px;padding:6px;color:#203854}
+.video-file-details{display:grid;gap:4px;min-width:0;flex:1}
+.video-file-details strong{overflow-wrap:anywhere;font-size:13px}
+.video-file-details small{color:#526c80;font-size:12px}
+.video-resource-estimate,.video-resource-panel{padding:14px 16px;border:1px solid #d5e2eb;border-radius:10px;background:#f8fbfd}
+.video-resource-estimate{margin-top:16px}
+.video-resource-estimate h3,.video-resource-panel h3,.video-resource-log h3{font-size:14px;color:#344d63;margin:0 0 12px}
+.video-resource-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.video-resource-grid>div{display:grid;gap:4px;align-content:start;min-width:0}
+.video-resource-grid span,.video-resource-grid small{font-size:12px;color:#526c80;line-height:1.45}
+.video-resource-grid strong{font-size:19px;color:#244d70;font-variant-numeric:tabular-nums}
+.video-estimate-label{display:flex;align-items:center;gap:5px}
+.video-workspace .video-estimate-help{width:22px;height:22px;padding:0;flex:none;border:0;background:transparent;color:#526c80}
+.video-workspace .video-estimate-help[aria-expanded=true]{background:#e5edf4;color:#244d70}
+.video-resource-grid small[hidden]{display:none}
+.video-resource-panel [role=status]{font-size:13px;color:#805b20}
+.video-resource-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.video-resource-heading h3{margin:0}
+.video-resource-log pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px;padding:12px;border-radius:6px;background:#f6f9fc;color:#203854}
