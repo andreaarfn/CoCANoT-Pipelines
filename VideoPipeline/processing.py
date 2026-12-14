@@ -11,6 +11,7 @@ import math
 import shutil
 import subprocess
 from pathlib import Path
+from ImagingPipeline.resource_manager import thread_budget
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 MAX_PROJECT_BYTES = 8 * 1024 * 1024
@@ -123,12 +124,12 @@ def _mux_selected_audio(clips: list[dict], silent_video: Path, ffmpeg_binary: st
     output = silent_video.with_name(silent_video.stem + ".audio.mp4")
     if output.exists():
         raise FileExistsError(f"Temporary audio export already exists: {output}")
-    command = [ffmpeg_binary, "-hide_banner", "-nostdin", "-y", "-i", str(silent_video)]
+    command = [ffmpeg_binary, "-hide_banner", "-nostdin", "-y", "-filter_complex_threads", "1", "-threads", "1", "-i", str(silent_video)]
     chains = []
     for index, clip in enumerate(clips):
         length = clip["end"] - clip["start"]
         if clip["media"]["audio"] and not clip.get("remove_audio", False):
-            command += ["-i", clip["media"]["path"]]
+            command += ["-threads", "1", "-i", clip["media"]["path"]]
             source = f"[{index + 1}:a:0]atrim=start={clip['start']:.6f}:end={clip['end']:.6f},asetpts=PTS-STARTPTS"
         else:
             command += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
@@ -184,9 +185,9 @@ def render_project(project: dict, destination: str) -> dict:
                 temp.unlink()
         return {"path": str(target), "duration": sum(c["end"] - c["start"] for c in clips),
                 "note": "Moving censor masks applied. Audio follows clip settings. Human privacy review required."}
-    command = [_binary("ffmpeg"), "-hide_banner", "-nostdin", "-y"]
+    command = [_binary("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-filter_complex_threads", "1"]
     for clip in clips:
-        command += ["-ss", str(clip["start"]), "-t", str(clip["end"] - clip["start"]), "-i", clip["media"]["path"]]
+        command += ["-threads", "1", "-ss", str(clip["start"]), "-t", str(clip["end"] - clip["start"]), "-i", clip["media"]["path"]]
     graph = []
     for index, clip in enumerate(clips):
         label = f"v{index}"
@@ -207,7 +208,7 @@ def render_project(project: dict, destination: str) -> dict:
     else:
         graph.append("[v0]null[outv]")
     command += ["-filter_complex", ";".join(graph), "-map", "[outv]", "-an",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                "-c:v", "libx264", "-threads", str(thread_budget()), "-preset", "medium", "-crf", "20",
                 "-movflags", "+faststart", str(temp)]
     try:
         finished = subprocess.run(command, capture_output=True, text=True, timeout=7200)
