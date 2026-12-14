@@ -4145,17 +4145,23 @@ class CoCANoTAPI:
             raise RuntimeError("Wait for electrophysiology processing to finish.")
         result = inspect_external(payload["image"], payload.get("bval"),
                                   payload.get("bvec"), payload.get("metadata"))
-        original = payload.get("original")
-        if original:
-            candidates = {row["value"]: row for row in self._dwi_screen_current()}
-            if original not in candidates or candidates[original]["classification"] != "diffusion":
-                raise ValueError("Select a validated original DWI acquisition.")
-            source = candidates[original]
-            result["association"] = {"original": original, "confirmed": False,
-                "same_volume_count": source["volumes"] == result["volumes"],
-                "same_spatial_shape": source["shape"] == result["shape"][:3]}
-        else:
-            result["association"] = {"original": None, "confirmed": False}
+        originals = payload.get("originals")
+        if originals is None:
+            originals = [payload["original"]] if payload.get("original") else []
+        if not isinstance(originals, list) or any(not isinstance(v, str) for v in originals):
+            raise ValueError("Select original acquisitions from the current dataset.")
+        if len(set(originals)) != len(originals):
+            raise ValueError("Select each original acquisition only once.")
+        candidates = {row["value"]: row for row in self._dwi_screen_current()} if originals else {}
+        if any(key not in candidates or candidates[key]["classification"] != "diffusion" for key in originals):
+            raise ValueError("Select validated original DWI acquisitions.")
+        sources = [candidates[key] for key in originals]
+        result["association"] = {
+            "originals": originals, "confirmed": False,
+            "original_volume_count": sum(row["volumes"] for row in sources),
+            "same_volume_count": bool(sources) and sum(row["volumes"] for row in sources) == result["volumes"],
+            "same_spatial_shape": bool(sources) and all(row["shape"] == result["shape"][:3] for row in sources),
+        }
         return result
 
     @_imaging_serialized(idle=True)
