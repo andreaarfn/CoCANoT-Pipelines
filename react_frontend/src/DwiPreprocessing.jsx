@@ -179,6 +179,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
     </section>}
     {choice==="local"&&<section className={styles.dwiForm}>
       <h4>Correction configuration</h4>
+      <p className={styles.dwiOptional}>Select acquisitions from the same patient and imaging session. Review the acquisition details before configuring correction.</p>
       <div className={styles.dwiFields}>
         <label className={styles.metadataField}><span>{joint?"First DWI acquisition":"Primary DWI"}</span><select disabled={disabled} value={primary} onChange={e=>changePrimary(e.target.value)}>
           <option value="">Select acquisition</option>{selectable.map(row=><option value={row.value} key={row.value}>{name(row.value)}</option>)}
