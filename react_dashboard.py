@@ -4188,6 +4188,8 @@ class CoCANoTAPI:
         if root.resolve().is_relative_to(output) or output.is_relative_to(root.resolve()):
             raise ValueError("Private diffusion workspace must be separate from final output.")
         kind = payload.get("kind")
+        if payload.get("association_confirmed") is not True:
+            raise ValueError("Confirm the patient and imaging session association before processing.")
         if kind == "correction":
             if self.imaging_stage_state.get("scrub") != "complete":
                 raise ValueError("Complete Step 3B before experimental correction.")
@@ -4214,6 +4216,8 @@ class CoCANoTAPI:
             if inspected.get("request_conflict"):
                 return inspected
             sources = inspected["association"]["originals"]
+            if not sources:
+                raise ValueError("Associate at least one original acquisition with the imported DWI.")
             dependencies = sources
             request = {"kind":kind,"source":inspected}
         else:

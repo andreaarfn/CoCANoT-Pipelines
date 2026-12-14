@@ -96,33 +96,50 @@ export default function ImagingDashboard({
     metadata_bids: "not_started",
   });
   const [activeOperation, setActiveOperation] = useState("");
-  const [dwiGate, setDwiGate] = useState({key:"", choice:"skip", jobId:"", complete:false});
-  const dwiSelectionKey = JSON.stringify([dicomSources,niftiSources,derivativesDir,bidsOutputDir,selectionUsage?.total_bytes]);
-  const currentDwi = dwiGate.key === dwiSelectionKey ? dwiGate : {choice:"skip",jobId:"",complete:false};
-  const dwiBlocked = currentDwi.choice !== "skip" && !currentDwi.complete;
-  function updateDwiGate(change) {
-    setDwiGate(old => ({...(old.key === dwiSelectionKey ? old : {choice:"skip",jobId:"",complete:false}), key:dwiSelectionKey, ...change}));
+  const [dwiGate,setDwiGate]=useState({key:"",choice:"skip",groups:[]});
+  const dwiNextGroup=useRef(0);
+  const dwiSelectionKey=JSON.stringify([dicomSources,niftiSources,derivativesDir,bidsOutputDir,selectionUsage?.total_bytes]);
+  const currentDwi=dwiGate.key===dwiSelectionKey?dwiGate:{choice:"skip",groups:[]};
+  const dwiComplete=currentDwi.groups.length>0&&currentDwi.groups.every(g=>g.complete);
+  const dwiBlocked=currentDwi.choice!=="skip"&&!dwiComplete;
+  function newDwiGroup(choice){return {id:String(++dwiNextGroup.current),choice,sources:[],jobId:"",complete:false};}
+  function changeDwiChoice(choice){
+    const initial=newDwiGroup("local");
+    setDwiGate(old=>{
+      const state=old.key===dwiSelectionKey?old:{key:dwiSelectionKey,choice:"skip",groups:[]};
+      return {...state,choice,groups:choice==="skip"?state.groups:state.groups.length?state.groups:[initial]};
+    });
   }
-  useEffect(() => {
-    if (!currentDwi.jobId || currentDwi.complete || busy || selecting) return;
-    let cancelled = false;
-    let pending = false;
-    async function verify() {
-      if (pending) return;
-      pending = true;
-      try {
-        const result = await api()?.imaging_dwi_jobs?.();
-        const job = result?.jobs?.find(item => item.id === currentDwi.jobId);
-        if (!cancelled && ["pending_review","accepted","exported"].includes(job?.status)) {
-          setDwiGate(old => old.key === dwiSelectionKey && old.jobId === currentDwi.jobId ? {...old,complete:true} : old);
-        }
-      } catch { /* Retry when the imaging bridge is idle. */ }
-      finally { pending = false; }
+  function addDwiGroup(choice){
+    const group=newDwiGroup(choice);
+    setDwiGate(old=>old.key===dwiSelectionKey?{...old,groups:[...old.groups,group]}:old);
+  }
+  function updateDwiGroup(id,change){
+    setDwiGate(old=>old.key===dwiSelectionKey?{...old,groups:old.groups.map(g=>g.id===id?{...g,...change}:g)}:old);
+  }
+  function removeDwiGroup(id){
+    setDwiGate(old=>old.key===dwiSelectionKey?{...old,groups:old.groups.filter(g=>g.id!==id)}:old);
+  }
+  const dwiPendingIds=currentDwi.groups.filter(g=>g.jobId&&!g.complete).map(g=>g.jobId).join(",");
+  useEffect(()=>{
+    if(!dwiPendingIds||busy||selecting)return;
+    let cancelled=false,pending=false;
+    async function verify(){
+      if(pending)return;
+      pending=true;
+      try{
+        const result=await api()?.imaging_dwi_jobs?.();
+        const completed=new Set((result?.jobs||[]).filter(j=>["pending_review","accepted","exported"].includes(j.status)).map(j=>j.id));
+        if(!cancelled)setDwiGate(old=>{
+          if(old.key!==dwiSelectionKey||!old.groups.some(g=>!g.complete&&completed.has(g.jobId)))return old;
+          return {...old,groups:old.groups.map(g=>completed.has(g.jobId)?{...g,complete:true}:g)};
+        });
+      }catch{}finally{pending=false;}
     }
     void verify();
-    const timer = window.setInterval(verify, 1500);
-    return () => {cancelled = true; window.clearInterval(timer);};
-  }, [dwiSelectionKey,currentDwi.jobId,currentDwi.complete,busy,selecting]);
+    const timer=window.setInterval(verify,1500);
+    return ()=>{cancelled=true;window.clearInterval(timer);};
+  },[dwiSelectionKey,dwiPendingIds,busy,selecting]);
   const [awareness, setAwareness] = useState({ source: "unavailable", note: "" });
   const [completionNotice, setCompletionNotice] = useState(false);
   const outputSettingsDirtyRef = useRef(false);
@@ -1067,10 +1084,9 @@ export default function ImagingDashboard({
         <DwiPreprocessing ready={processStages.prepare === "complete" && !selectionBlocked}
           scrubReady={processStages.scrub === "complete"}
           busy={busy || selecting} selectionKey={dwiSelectionKey}
-          choice={currentDwi.choice} onChoiceChange={choice=>updateDwiGate({choice,jobId:"",complete:false})}
-          onDwiStarted={jobId=>updateDwiGate({jobId,complete:false})}
-          onDwiInvalidated={()=>updateDwiGate({jobId:"",complete:false})}
-          dwiComplete={currentDwi.complete} />
+          choice={currentDwi.choice} groups={currentDwi.groups} onChoiceChange={changeDwiChoice}
+          onGroupAdd={addDwiGroup} onGroupUpdate={updateDwiGroup} onGroupRemove={removeDwiGroup}
+          dwiComplete={dwiComplete} />
 
         <div className={styles.processGrid}>
           <ProcessAction

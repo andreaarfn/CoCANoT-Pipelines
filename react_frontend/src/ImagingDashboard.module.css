@@ -3829,3 +3829,7 @@
 .dwiFields .metadataField { min-width: 0; }
 .dwiShowAll { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 12px; white-space: nowrap; }
 .dwiShowAll input { width: 16px; height: 16px; margin: 0; accent-color: #367eae; }
+
+.dwiGroupContent { display: grid; gap: 14px; min-width: 0; }
+.dwiGroupContent[hidden] { display: none; }
+.dwiGroupSummary { overflow-wrap: anywhere; font-size: 12px; color: #52697b; }
