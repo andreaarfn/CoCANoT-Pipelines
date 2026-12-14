@@ -218,13 +218,15 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
     memory = available_memory()
     cpu_times = psutil.cpu_times()
     mode = processing_mode()
+    cores, logical = cpu_capacity()
     result = {
         "ram_available": memory.available, "ram_total": memory.total,
         "ram_startup_required": target_memory(memory.total) + MEMORY_START_HEADROOM,
         "cpu_times": {name: float(value) for name, value in cpu_times._asdict().items()
                       if name not in {"guest", "guest_nice"}},
-        "cpu_cores": psutil.cpu_count() or 1, "physical_cores": cpu_capacity()[0],
-        "processing_mode": mode, "threads": thread_budget(mode=mode),
+        "cpu_cores": logical, "physical_cores": cores,
+        "processing_mode": mode, "threads": thread_budget(cores, mode),
+        "mode_budgets": {name: thread_budget(cores, name) for name in PROCESSING_MODES},
     }
     for key, value in (("system_disk", str(Path.home())), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
         if not value:
@@ -255,11 +257,13 @@ def _mode_path():
 
 
 def processing_mode():
-    inherited = os.environ.get(MODE_ENV)
-    if inherited in PROCESSING_MODES:
-        return inherited
     global _cached_mode
     with _mode_lock:
+        if _cached_mode is not None:
+            return _cached_mode
+        inherited = os.environ.get(MODE_ENV)
+        if inherited in PROCESSING_MODES:
+            return inherited
         if _cached_mode is None:
             try:
                 path = _mode_path()
@@ -292,7 +296,10 @@ def save_processing_mode(mode):
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
         _cached_mode = mode
-    return {"mode": mode, "threads": thread_budget(mode=mode)}
+    cores, logical = cpu_capacity()
+    return {"mode": mode, "threads": thread_budget(cores, mode),
+            "physical_cores": cores, "cpu_cores": logical,
+            "mode_budgets": {name: thread_budget(cores, name) for name in PROCESSING_MODES}}
 
 
 @lru_cache(maxsize=1)
