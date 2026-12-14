@@ -37,7 +37,7 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
            "b0_count": None, "weighted_count": None, "shell_summary": None, "phase_encoding": None,
            "readout_time": None, "primary_ready": False, "reference_ready": False,
            "manual_reference_possible": False, "recommendation": "review",
-           "issues": [], "evidence": [], "references": []}
+           "issues": [], "evidence": [], "references": [], "joint_candidates": [], "b_values": [], "b_vectors": [], "b0_indices": []}
     image = None
     acq = None
     try:
@@ -85,7 +85,9 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
         try:
             check_sidecar_size(bval)
             values = bvalues(bval, count)
-            row["b0_count"] = int(np.count_nonzero(values <= B0_MAX))
+            row["b_values"] = values.tolist()
+            row["b0_indices"] = np.flatnonzero(values <= B0_MAX).tolist()
+            row["b0_count"] = len(row["b0_indices"])
             row["weighted_count"] = count - row["b0_count"]
             row["shell_summary"] = describe_shells(values)
         except (OSError, ValueError, RuntimeError, OverflowError) as exc:
@@ -95,7 +97,8 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
     if has_bval and has_bvec and values is not None:
         try:
             check_sidecar_size(bvec)
-            gradients(bval, bvec, count)
+            _, vectors = gradients(bval, bvec, count)
+            row["b_vectors"] = vectors.tolist()
             gradient_ok = True
             row["evidence"].append("Gradient counts and vectors validated")
         except (OSError, ValueError, RuntimeError, OverflowError) as exc:
@@ -105,7 +108,7 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
         row["classification"] = "baseline"
         row["role"] = "reference"
         row["recommendation"] = "reference"
-        row["reference_ready"] = acq is not None
+        row["reference_ready"] = acq is not None and not derived
         if acq is None:
             row["issues"].append("Reference lacks valid phase encoding or total readout time.")
     elif gradient_ok and row["weighted_count"] and len(image.shape) == 4 and count > 1:
@@ -115,8 +118,8 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
             row["issues"].append("No baseline volume (b <= 50 s/mm²).")
         if acq is None:
             row["issues"].append("Missing or invalid phase encoding / total readout time.")
-        row["primary_ready"] = bool(row["b0_count"] and acq is not None)
-        row["reference_ready"] = bool(row["b0_count"] and acq is not None)
+        row["primary_ready"] = bool(row["b0_count"] and acq is not None and not derived)
+        row["reference_ready"] = bool(row["b0_count"] and acq is not None and not derived)
         row["recommendation"] = "eddy_only" if row["primary_ready"] else "review"
     elif derived or hint or has_bval or has_bvec:
         row["classification"] = "possible_diffusion"
@@ -136,7 +139,7 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only
         row["evidence"].append("No diffusion-specific evidence in available sidecars")
     # A single-volume image without b-values is never auto-confirmed as b0.
     # It may be manually nominated as a reference if its geometry and PE fit.
-    row["manual_reference_possible"] = bool(count == 1 and not has_bval and not has_bvec and acq is not None)
+    row["manual_reference_possible"] = bool(count == 1 and not has_bval and not has_bvec and acq is not None and not derived)
     if values is not None and row["b0_count"] and acq is not None and not derived:
         row["reference_ready"] = True
     return row, image, acq
@@ -165,7 +168,12 @@ def scan_acquisitions(prepared_root, scrubbed_root, relative_paths, *, prepared_
                                       "requires_b0_confirmation": not ref["reference_ready"]})
         row["references"].sort(key=lambda r: (r["requires_b0_confirmation"], r["value"]))
         verified = [r for r in row["references"] if not r["requires_b0_confirmation"]]
-        if verified:
+        by_key = {candidate["value"]: candidate for candidate, _, _ in items}
+        row["joint_candidates"] = [r for r in verified if r["classification"] == "diffusion"
+                                   and by_key[r["value"]]["primary_ready"]]
+        if row["joint_candidates"]:
+            row["recommendation"] = "topup_eddy_joint"
+        elif verified:
             row["recommendation"] = "topup_eddy"
         else:
             row["issues"].append("No validated opposite-encoding b0 partner. EDDY only is an option; susceptibility distortion remains uncorrected.")
