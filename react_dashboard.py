@@ -4376,11 +4376,25 @@ class CoCANoTAPI:
         atomic_json(job/"manifest.json",manifest)
         return {"status":"exported","file_name":final_relative.name}
 
-    @_imaging_serialized(idle=True)
     def imaging_get_storage_estimate(self):
+        # Estimation only reads source headers. Snapshot under the command
+        # lock, then release it before the potentially long inventory.
+        if not self._imaging_command_lock.acquire(blocking=False):
+            return {"ok": False, "request_conflict": True, "message": "Storage estimate deferred."}
         try:
-            return {"ok": True, "estimate": estimate_selection_storage(
-                list(self.dicom_input_paths), list(self.nifti_input_paths))}
+            if self._imaging_starting or self.imaging_process is not None:
+                return {"ok": False, "request_conflict": True,
+                        "message": "Storage estimate deferred during processing."}
+            dicom = list(self.dicom_input_paths)
+            nifti = list(self.nifti_input_paths)
+        finally:
+            self._imaging_command_lock.release()
+        try:
+            estimate = estimate_selection_storage(dicom, nifti)
+            if dicom != list(self.dicom_input_paths) or nifti != list(self.nifti_input_paths):
+                return {"ok": False, "request_conflict": True,
+                        "message": "Storage selection changed."}
+            return {"ok": True, "estimate": estimate}
         except Exception:
             # An unreadable or unsupported header must never produce a
             # misleading partial total or block the existing input workflow.
