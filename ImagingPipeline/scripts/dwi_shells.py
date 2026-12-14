@@ -60,6 +60,8 @@ def describe_shells(values):
 
 def resolve_shell_range(summary, mode="auto", manual=None, confirmed=False):
     """Validate user intent independently in bridge and correction worker."""
+    if mode == "default":
+        return None  # Omit --b_range; use installed FSL default.
     if mode == "auto":
         selected = summary["recommended_range"]
         if selected is None:

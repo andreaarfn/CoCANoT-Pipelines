@@ -323,7 +323,7 @@ def correct(a):
                 raise ValueError("Invalid BET brain mask.")
             run(tools["eddy_cpu"], [f"--imain={input_name}", "--mask=brain_mask.nii.gz", "--acqp=acqparams.txt",
                 "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected",
-                f"--b_range={shell_range}", f"--nthr={threads}"], work, env)
+                *([f"--b_range={shell_range}"] if shell_range is not None else []), f"--nthr={threads}"], work, env)
             result = nib.load(str(work / "eddy_corrected.nii.gz"))
             if result.shape != (*image.shape[:3], count):
                 raise ValueError("EDDY changed image dimensions/volume count.")
@@ -376,7 +376,7 @@ def main():
     p.add_argument("--mode", choices=["topup_eddy", "topup_eddy_joint", "eddy_only"], required=True)
     p.add_argument("--confirm-reverse-b0", action="store_true")
     p.add_argument("--confirm-joint", action="store_true")
-    p.add_argument("--shell-mode", choices=["auto", "manual"], default="auto")
+    p.add_argument("--shell-mode", choices=["auto", "manual", "default"], default="auto")
     p.add_argument("--shell-range", type=int)
     p.add_argument("--confirm-shells", action="store_true")
     p.add_argument("--manual-options", type=json.loads, default={})

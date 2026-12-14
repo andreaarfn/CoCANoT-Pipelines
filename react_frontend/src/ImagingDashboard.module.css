@@ -3823,3 +3823,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Keep DWI controls inside their grid tracks, including number inputs. */
+.dwiFields input, .dwiFields select { box-sizing: border-box; max-width: 100%; min-width: 0; }
+.dwiFields .metadataField { min-width: 0; }
+.dwiShowAll { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 12px; white-space: nowrap; }
+.dwiShowAll input { width: 16px; height: 16px; margin: 0; accent-color: #367eae; }

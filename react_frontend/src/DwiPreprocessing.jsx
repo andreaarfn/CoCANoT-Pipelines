@@ -21,8 +21,9 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   const [method,setMethod]=useState("");
   const [reverse,setReverse]=useState("");
   const [confirmReverse,setConfirmReverse]=useState(false);
-  const shellMode="manual";
   const [shellRange,setShellRange]=useState("");
+  const shellMode=shellRange.trim()===""?"default":"manual";
+  const [showAll,setShowAll]=useState(false);
   const [confirmShells,setConfirmShells]=useState(false);
   const [files,setFiles]=useState({});
   const [overrides,setOverrides]=useState({});
@@ -52,7 +53,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   useEffect(()=>{
     generation.current++;
     setScanRetry(0);setScanDeferred(false);setScanFailed(false);
-    setRows(null);setPrimary("");setMethod("");setReverse("");setConfirmReverse(false);setConfirmJoint(false);setConfirmShells(false);setExperimental(false);setResult(null);setOriginals([]);setFiles({});setOverrides({});setManual({});setError("");
+    setShowAll(false);setRows(null);setPrimary("");setMethod("");setReverse("");setConfirmReverse(false);setConfirmJoint(false);setConfirmShells(false);setExperimental(false);setResult(null);setOriginals([]);setFiles({});setOverrides({});setManual({});setError("");
   },[selectionKey,ready]);
   async function run(action,commit,{isScan=false}={}) {
     if(request.current)return;
@@ -89,11 +90,12 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   },[ready,expanded,choice,busy,pending,selectionKey,rows,scanRetry,scanDeferred,scanFailed]);
   const selected=rows?.find(row=>row.value===primary);
   const candidates=(rows||[]).filter(row=>row.classification==="diffusion");
-  const selectable=(rows||[]).filter(row=>row.volumes>1);
+  const visibleRows=(rows||[]).filter(row=>showAll||row.classification==="diffusion"||row.classification==="baseline"||row.classification==="possible_diffusion"||row.manual_reference_possible||row.value===primary||row.value===reverse||originals.includes(row.value));
+  const selectable=visibleRows.filter(row=>row.volumes>1);
   const joint=method==="topup_eddy_joint";
   const reverseRow=rows?.find(row=>row.value===reverse);
   const usesReference=method!==""&&method!=="eddy_only";
-  const references=(rows||[]).filter(row=>row.value!==primary);
+  const references=visibleRows.filter(row=>row.value!==primary);
   function changePrimary(value){
     setPrimary(value);setResult(null);setReverse("");setConfirmReverse(false);setConfirmShells(false);
     setMethod("");setConfirmJoint(false);setManual({});
@@ -130,15 +132,16 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
     </div>
     {choice!=="skip"&&<section className={styles.dwiAcquisitions}>
       <div className={styles.dwiPanelHeading}>
-        <h4>Acquisitions{rows!==null?" ("+rows.length+")":""}</h4>
+        <h4>Acquisitions{rows!==null?" ("+visibleRows.length+")":""}</h4>
+        <label className={styles.dwiShowAll}><input type="checkbox" checked={showAll} disabled={disabled} onChange={e=>setShowAll(e.target.checked)}/> Show all acquisitions</label>
         <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}><RefreshCw size={13}/> {pending&&rows===null?"Loading…":"Refresh"}</button>
       </div>
       <div className={styles.tableWrapper}>
         <table className={styles.table}>
           <thead><tr><th>Acquisition</th><th>Type</th><th>Volumes</th><th>b0</th><th>Phase encoding</th><th>Readout (s)</th></tr></thead>
-          <tbody>{!rows?.length?<tr><td colSpan={6} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Reading acquisition metadata…":"Loading acquisitions…"):"No acquisitions available"}</td></tr>:rows.map(row=><tr key={row.value} className={(primary===row.value||(joint&&reverse===row.value))&&choice==="local"?styles.dwiSelectedRow:undefined}>
+          <tbody>{!visibleRows.length?<tr><td colSpan={6} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Reading acquisition metadata…":"Loading acquisitions…"):"No acquisitions available"}</td></tr>:visibleRows.map(row=><tr key={row.value} className={(primary===row.value||reverse===row.value)&&choice==="local"?styles.dwiSelectedRow:undefined}>
             <td className={styles.dwiFilename}><strong title={row.value}>{name(row.value)}</strong>{row.issues?.length>0&&<details className={styles.dwiIssues}><summary>{row.issues.length} issue{row.issues.length===1?"":"s"}</summary><ul>{row.issues.map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</td>
-            <td>{{diffusion:"DWI",baseline:"b0 reference",possible_diffusion:"Possible DWI",unknown:"Unknown",no_evidence:"Unconfirmed reference"}[row.classification]||row.classification}</td>
+            <td>{{diffusion:"DWI",baseline:"b0 reference",possible_diffusion:"Possible DWI",unknown:"Unknown",no_evidence:"No diffusion metadata"}[row.classification]||row.classification}</td>
             <td>{row.volumes??"—"}</td><td>{row.b0_count??"—"}</td><td>{row.phase_encoding??"—"}</td><td title={String(row.readout_time??"")}>{row.readout_time==null?"—":Number(row.readout_time.toPrecision(7)).toString()}</td>
           </tr>)}</tbody>
         </table>
@@ -184,7 +187,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
         {usesReference&&primary&&<label className={styles.metadataField}><span>{joint?"Second DWI acquisition":"Reverse phase-encoded reference"}</span><select disabled={disabled} value={reverse} onChange={e=>{setReverse(e.target.value);setConfirmReverse(false);setConfirmJoint(false);setConfirmShells(false);setResult(null);}}>
           <option value="">Select reference</option>{references.map(ref=><option key={ref.value} value={ref.value}>{name(ref.value)} </option>)}
         </select></label>}
-        <label className={styles.metadataField}><span>Shell tolerance (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled||!selected} value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>
+        
       </div>
       {method==="topup_eddy"&&reverseRow?.volumes===1&&!reverseRow?.b_values?.length&&!overrides[reverse]?.bval&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmReverse} onChange={e=>{setConfirmReverse(e.target.checked);setResult(null);}}/> Confirm the selected reference is a b0 image (required if b-values are missing).</label>}
       {selected&&method&&<div className={styles.dwiForm}>
@@ -207,6 +210,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
         })}
         <button type="button" className={styles.secondaryButton} aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}>{advanced?"Hide":"Show"} advanced settings</button>
         {advanced&&<div className={styles.dwiFields}>
+          <label className={styles.metadataField}><span>Shell tolerance (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled||!selected} placeholder="FSL default" value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>
           {usesReference&&<label className={styles.metadataField}><span>TOPUP configuration</span><select disabled={disabled} value={manual.topup_config||""} onChange={e=>editManual("topup_config",e.target.value)}><option value="">Use dimension-compatible default</option>{["b02b0_1.cnf","b02b0_2.cnf","b02b0_4.cnf"].map(v=><option key={v}>{v}</option>)}</select></label>}
           <label className={styles.metadataField}><span>BET fractional intensity threshold</span><input type="number" min="0" max="1" step="0.01" disabled={disabled||!!manual.mask} value={manual.bet_threshold??""} placeholder="FSL default" onChange={e=>editManual("bet_threshold",e.target.value)}/></label>
           <div className={styles.field}><span>Custom binary brain mask</span><div className={styles.dwiFileInput}><input readOnly aria-label="Custom brain mask" placeholder="Generate with BET" value={manual.mask?name(manual.mask):""}/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>api().imaging_dwi_pick_file("mask"),value=>{if(value)editManual("mask",value);})}>Browse…</button>{manual.mask&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editManual("mask","")}>Reset</button>}</div></div>
@@ -215,8 +219,8 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
       </div>}
       {joint&&reverse&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmJoint} onChange={e=>{setConfirmJoint(e.target.checked);setResult(null);}}/> Both acquisitions belong to the same imaging session and are appropriate for joint correction.</label>}
       {selected&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmShells} onChange={e=>{setConfirmShells(e.target.checked);setResult(null);}}/> I have verified the acquisition shells.</label>}
-      {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range} s/mm².</div><div>{result.warning}</div></details></div>}
-      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||!method||!selected||!shellRange||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan(planPayload()),setResult)}>Validate configuration</button></div>
+      {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range==null?"FSL default":result.shell_range+" s/mm²"}.</div><div>{result.warning}</div></details></div>}
+      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||!method||!selected||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan(planPayload()),setResult)}>Validate configuration</button></div>
     </section>}
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
       <div className={styles.infoStrip}>Experimental workflow. Use approved test data only; preprocessing and privacy review are required.</div>
