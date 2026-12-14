@@ -12,6 +12,19 @@ function check(result) {
   }
   return result;
 }
+function ShellDistribution({summary,source="Source b-values"}) {
+  if(!summary)return <small className={styles.dwiOptional}>B-value distribution unavailable.</small>;
+  return <details className={styles.dwiGroupAcquisitions}>
+    <summary>{source} · {summary.baseline_count} b0 · {summary.shell_count} estimated weighted group{summary.shell_count===1?"":"s"}</summary>
+    <div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Estimated group (s/mm²)</th><th>Volumes</th></tr></thead><tbody>
+      <tr><td>Baseline (≤ 50)</td><td>{summary.baseline_count}</td></tr>
+      {summary.shells.map((shell,i)=><tr key={i}><td>{shell.min===shell.max?shell.min:shell.min+"–"+shell.max}</td><td>{shell.count}</td></tr>)}
+    </tbody></table></div>
+    <details><summary>Exact b-values ({summary.distinct_count} distinct)</summary><div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>b-value (s/mm²)</th><th>Volumes</th></tr></thead><tbody>{summary.distribution.map(v=><tr key={v.b}><td>{v.b}</td><td>{v.count}</td></tr>)}</tbody></table></div>{summary.distinct_count>summary.distribution.length&&<small>Showing first {summary.distribution.length} distinct values.</small>}</details>
+    <small className={styles.dwiOptional}>Estimated groups are not FSL shell validation.</small>
+    {summary.kind==="uncertain"&&<div className={styles.infoStrip}>Uncertain shell structure. Verify the acquisition protocol before processing.</div>}
+  </details>;
+}
 function GroupAcquisitions({sources,rows}) {
   return <details className={styles.dwiGroupAcquisitions}>
     <summary>{sources.length} acquisition{sources.length===1?"":"s"}</summary>
@@ -33,11 +46,13 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   const shellMode=shellRange.trim()===""?"default":"manual";
   const [showAll,setShowAll]=useState(false);
   const [confirmShells,setConfirmShells]=useState(false);
+  const [shellPreview,setShellPreview]=useState(null);
+  const [shellPreviewKey,setShellPreviewKey]=useState("");
   const [files,setFiles]=useState({});
   const [overrides,setOverrides]=useState({});
   const [manual,setManual]=useState({});
   const [advanced,setAdvanced]=useState(false);
-  function editOverride(key,field,value){setOverrides(old=>({...old,[key]:{...old[key],[field]:value}}));setResult(null);onDwiInvalidated();}
+  function editOverride(key,field,value){if(field==="bval"||field==="bvec")setConfirmShells(false);setOverrides(old=>({...old,[key]:{...old[key],[field]:value}}));setResult(null);onDwiInvalidated();}
   function editManual(field,value){setManual(old=>({...old,[field]:value}));setResult(null);onDwiInvalidated();}
   const selectedOverrides=()=>Object.fromEntries([primary,reverse].filter(Boolean).map(key=>[key,Object.fromEntries(Object.entries(overrides[key]||{}).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,k==="readout_time"?Number(v):v]))]));
   const manualOptions=()=>({...Object.fromEntries(Object.entries(manual).filter(([,v])=>v!==""&&v!=null).map(([k,v])=>[k,["primary_b0","reverse_b0","threads","bet_threshold"].includes(k)?Number(v):v])),acquisitions:selectedOverrides()});
@@ -91,6 +106,10 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   const disabled=busy||pending||dwiComplete;
   const sourceConflict=choice==="local"&&(!primary||group.sources.length!==(usesReference?2:1)||!group.sources.includes(primary)||(usesReference&&(!reverse||!group.sources.includes(reverse)||reverse===primary)));
   const baselineError=[primary,...(usesReference&&reverse?[reverse]:[])].some((key,i)=>{const v=manual[i?"reverse_b0":"primary_b0"];const row=rows?.find(r=>r.value===key);return v!=null&&v!==""&&(!Number.isInteger(Number(v))||Number(v)<0||Number(v)>=(row?.volumes||0)||(!overrides[key]?.bval&&row?.b0_indices?.length&&!row.b0_indices.includes(Number(v))));});
+  const shellKey=JSON.stringify([primary,method,reverse,overrides,shellRange]);
+  const previewCurrent=shellPreviewKey===shellKey&&!!shellPreview;
+  const needsOverridePreview=[primary,...(usesReference&&reverse?[reverse]:[])].some(key=>overrides[key]?.bval||overrides[key]?.bvec);
+  async function previewShells(){const key=shellKey;await run(()=>api().imaging_dwi_shell_preview(planPayload()),value=>{setShellPreview(value);setShellPreviewKey(key);setConfirmShells(false);});}
   const configurationKey=JSON.stringify([choice,primary,method,reverse,confirmReverse,confirmJoint,shellMode,shellRange,confirmShells,files,originals,overrides,manual]);
   const previousConfiguration=useRef(configurationKey);
   useEffect(()=>{
@@ -164,11 +183,12 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
               {["bval","bvec"].map(kind=><div className={styles.field} key={kind}><span>{kind==="bval"?"B-values":"B-vectors"} override</span><div className={styles.dwiFileInput}><input readOnly aria-label={kind+" override for "+name(key)} value={values[kind]?name(values[kind]):""} placeholder="Use source sidecar"/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>browse(kind),value=>{if(value)editOverride(key,kind,value);})}>Browse…</button>{values[kind]&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editOverride(key,kind,"")}>Reset</button>}</div></div>)}
               <label className={styles.metadataField}><span>Baseline volume index (0-based)</span><input type="number" min="0" max={Math.max(0,(row?.volumes||1)-1)} step="1" disabled={disabled} placeholder="First validated b0" value={manual[i?"reverse_b0":"primary_b0"]??""} onChange={e=>editManual(i?"reverse_b0":"primary_b0",e.target.value)}/><small>Source b0 indices: {row?.b0_indices?.join(", ")||"none reported"}</small>{!values.bval&&manual[i?"reverse_b0":"primary_b0"]!=null&&manual[i?"reverse_b0":"primary_b0"]!==""&&row?.b0_indices?.length>0&&!row.b0_indices.includes(Number(manual[i?"reverse_b0":"primary_b0"]))&&<small role="alert" style={{color:"#a12636"}}>Select a detected b0 index or correct the B-values sidecar.</small>}</label>
             </div>
+            <ShellDistribution summary={row?.shell_summary}/>
           </div>;
         })}
         <button type="button" className={styles.secondaryButton} aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}>{advanced?"Hide":"Show"} advanced settings</button>
         {advanced&&<div className={styles.dwiFields}>
-          <label className={styles.metadataField}><span>Shell tolerance (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled||!selected} placeholder="FSL default" value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>
+          <label className={styles.metadataField}><span>Shell tolerance (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled||!selected} placeholder="FSL default (50)" value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>
           {usesReference&&<label className={styles.metadataField}><span>TOPUP configuration</span><select disabled={disabled} value={manual.topup_config||""} onChange={e=>editManual("topup_config",e.target.value)}><option value="">Use dimension-compatible default</option>{["b02b0_1.cnf","b02b0_2.cnf","b02b0_4.cnf"].map(v=><option key={v}>{v}</option>)}</select></label>}
           <label className={styles.metadataField}><span>BET fractional intensity threshold</span><input type="number" min="0" max="1" step="0.01" disabled={disabled||!!manual.mask} value={manual.bet_threshold??""} placeholder="FSL default" onChange={e=>editManual("bet_threshold",e.target.value)}/></label>
           <div className={styles.field}><span>Custom binary brain mask</span><div className={styles.dwiFileInput}><input readOnly aria-label="Custom brain mask" placeholder="Generate with BET" value={manual.mask?name(manual.mask):""}/><button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>run(()=>browse("mask"),value=>{if(value)editManual("mask",value);})}>Browse…</button>{manual.mask&&<button type="button" className={styles.secondaryButton} disabled={disabled} onClick={()=>editManual("mask","")}>Reset</button>}</div></div>
@@ -176,13 +196,19 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
         </div>}
       </div>}
       {joint&&reverse&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmJoint} onChange={e=>{setConfirmJoint(e.target.checked);setResult(null);}}/> Both acquisitions belong to the same imaging session and are appropriate for joint correction.</label>}
-      {selected&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmShells} onChange={e=>{setConfirmShells(e.target.checked);setResult(null);}}/> I have verified the acquisition shells.</label>}
+      {selected&&method&&<div className={styles.dwiGroupContent}>
+        {needsOverridePreview&&<small className={styles.dwiOptional}>Replacement gradients selected. Refresh the effective distribution before confirming shells.</small>}
+        <div className={styles.dwiPanelHeading}><strong>Shell review</strong><button type="button" className={styles.secondaryButton} disabled={disabled||sourceConflict} onClick={previewShells}>Review effective b-values</button></div>
+        {previewCurrent&&<ShellDistribution summary={shellPreview.shell_summary} source="Effective b-values for EDDY"/>}
+        {!needsOverridePreview&&selected.shell_summary?.kind==="uncertain"&&<div className={styles.infoStrip}>Source b-values have uncertain shell structure. Review the exact distribution and acquisition protocol.</div>}
+      </div>}
+      {selected&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled||!previewCurrent} checked={confirmShells&&previewCurrent} onChange={e=>{setConfirmShells(e.target.checked);setResult(null);}}/> I have reviewed the effective b-values and verified the acquisition shells.</label>}
       {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range==null?"FSL default":result.shell_range+" s/mm²"}.</div><div>{result.warning}</div></details></div>}
-      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!method||!selected||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan(planPayload()),setResult)}>Validate configuration</button></div>
+      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!method||!selected||!previewCurrent||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan(planPayload()),setResult)}>Validate configuration</button></div>
     </section>}
 
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
-      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!associationConfirmed||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
+      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||baselineError||!associationConfirmed||(choice==="local"&&(!previewCurrent||!confirmShells))||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
     </div>}
     {group.jobId&&!dwiComplete&&<div className={styles.infoStrip} role="status">See Pipeline Log for processing status.</div>}
     {error&&choice!=="import"&&!(selected&&method)&&<div className={styles.problemBox} role="alert">{error}</div>}

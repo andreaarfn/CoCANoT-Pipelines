@@ -146,7 +146,11 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--request",type=Path,required=True)
     args=p.parse_args()
-    execute(json.loads(args.request.read_text(encoding="utf-8")))
+    try:
+        execute(json.loads(args.request.read_text(encoding="utf-8")))
+    except subprocess.CalledProcessError as exc:
+        print(f"DWI preprocessing stopped: a processing step failed (exit code {exc.returncode}). Review the preceding log for details.", flush=True)
+        raise SystemExit(1)
 
 
 if __name__=="__main__":

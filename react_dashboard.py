@@ -4127,6 +4127,22 @@ class CoCANoTAPI:
         options = payload.get("manual_options") or {}
         return plan_correction(self._dwi_screen_current(options.get("acquisitions")), **payload)
 
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_shell_preview(self, payload):
+        from ImagingPipeline.scripts.dwi_shells import describe_shells
+        options = payload.get("manual_options") or {}
+        rows = {row["value"]: row for row in self._dwi_screen_current(options.get("acquisitions"))}
+        keys = [payload.get("primary")]
+        if payload.get("method") == "topup_eddy_joint":
+            keys.append(payload.get("reverse"))
+        values = []
+        for key in keys:
+            row = rows.get(key)
+            if not row or not row.get("primary_ready") or not row.get("b_values"):
+                raise ValueError("Review acquisition metadata and gradient files before reviewing shells.")
+            values.extend(row["b_values"])
+        return {"shell_summary": describe_shells(values)}
+
     def imaging_dwi_pick_file(self, kind):
         if kind not in {"image", "bval", "bvec", "metadata", "mask"}:
             return {"ok": False, "message": "Unsupported file type."}

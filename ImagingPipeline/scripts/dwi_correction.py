@@ -183,7 +183,20 @@ def tools_for(mode):
 
 def run(tool, args, cwd, env):
     print(f"Running {Path(tool).name} (CPU only)...", flush=True)
-    subprocess.run([tool, *args], cwd=cwd, env=env, check=True)
+    if "eddy" not in Path(tool).name.lower():
+        subprocess.run([tool, *args], cwd=cwd, env=env, check=True)
+        return
+    shell_failure = False
+    with subprocess.Popen([tool, *args], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors="replace") as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            shell_failure |= "data not shelled" in line.lower()
+        code = process.wait()
+    if code and shell_failure:
+        raise RuntimeError("EDDY rejected the shell structure. Review effective b-values, gradient files and acquisition protocol before retrying. No automatic shell-check bypass was applied.")
+    if code:
+        raise subprocess.CalledProcessError(code, [tool, *args])
 
 
 def volume(image, index):
@@ -260,7 +273,8 @@ def correct(a):
     shell_summary = describe_shells(bvals)
     shell_mode = getattr(a, "shell_mode", "auto")
     shell_range = resolve_shell_range(shell_summary, shell_mode, getattr(a, "shell_range", None), getattr(a, "confirm_shells", False))
-    print(f"EDDY shell tolerance: {shell_range}; {count} volumes.", flush=True)
+    print(f"EDDY shell tolerance: {shell_range if shell_range is not None else 'FSL default'}; {count} volumes.", flush=True)
+    print("Estimated b-value groups: " + json.dumps(shell_summary["shells"]), flush=True)
     tools = tools_for(a.mode)
     decoded = decoded_nifti_bytes(cleaned)
     require_memory(8 * (decoded + reverse_bytes) + 512 * MIB)
