@@ -9256,7 +9256,7 @@ class CoCANoTAPI:
 
         # Reject stale clients before changing sources or touching output folders.
         if operation == "dwi":
-            raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
+            raise ValueError("Use the optional Step 3C DWI preprocessing interface to configure and start experimental correction.")
 
         if (
             operation in {"prepare", "scrub", "deface", "review"}
