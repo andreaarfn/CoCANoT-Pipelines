@@ -13,7 +13,7 @@ function check(result) {
   }
   return result;
 }
-export default function DwiPreprocessing({ready,busy,selectionKey}) {
+export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey}) {
   const [rows,setRows]=useState(null);
   const [choice,setChoice]=useState("skip");
   const [primary,setPrimary]=useState("");
@@ -100,10 +100,10 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
     });
   }
   const disabled=busy||pending;
-  if(!ready)return null;
+  if(!ready)return <section className={styles.dwiWorkspace}><div className={styles.dwiPanelHeading}><h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3><span className={styles.dwiOptional}>Available after Step 3A</span></div></section>;
   return <section className={styles.dwiWorkspace}>
     <div className={styles.dwiPanelHeading}>
-      <h3>DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
+      <h3><span className={styles.processStep}>3C</span> DWI preprocessing <span className={styles.dwiOptional}>(optional)</span></h3>
       <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}>
         <RefreshCw size={13}/> {scanDeferred?"Waiting to detect…":pending && rows===null?"Detecting…":rows===null?"Detect acquisitions":"Refresh acquisitions"}
       </button>
@@ -184,7 +184,7 @@ export default function DwiPreprocessing({ready,busy,selectionKey}) {
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
       <div className={styles.infoStrip}>Experimental workflow: correction precedes derivative defacing. Scientific validation is pending. Use approved test data only. Outputs require separate privacy and preprocessing review.</div>
       <label className={styles.checkbox}><input type="checkbox" checked={experimental} disabled={disabled} onChange={e=>setExperimental(e.target.checked)}/> I confirm experimental processing.</label>
-      <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={disabled||!experimental} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
+      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||!experimental||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
     </div>}
     {result?.status==="started"&&<div className={styles.infoStrip}>Processing started. See Pipeline Log; completed derivatives appear in review.</div>}
     {error&&<div className={styles.problemBox} role="alert">{error}</div>}
