@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
+import DwiPreprocessing from "./DwiPreprocessing";
 import {
   Activity,
   ArrowLeft,
@@ -1040,6 +1041,9 @@ export default function ImagingDashboard({
           />
 
         </div>
+
+        <DwiPreprocessing ready={processStages.prepare === "complete" && !selectionBlocked}
+          busy={busy || selecting} selectionKey={JSON.stringify([dicomSources,niftiSources,derivativesDir,selectionUsage?.total_bytes])} />
 
         <div className={styles.processFooter}>
           <label className={styles.checkbox}>
