@@ -38,7 +38,7 @@ from matplotlib import image as mpl_image
 from VideoPipeline.processing import inspect_video, save_project, load_project, render_project
 from ImagingPipeline.resource_manager import (
     SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection, system_resources, estimate_selection_storage,
-    processing_environment, require_disk, thread_budget, processing_mode, PROCESSING_MODES,
+    processing_environment, require_disk, thread_budget, processing_mode, PROCESSING_MODES, save_processing_mode,
     MONITORED_MEMORY_ENV, MEMORY_SAMPLE_SECONDS, MemoryWatch,
     available_memory, memory_description, require_startup_memory,
 )
@@ -4112,13 +4112,7 @@ class CoCANoTAPI:
             return {"ok": False, "error": "Storage estimate unavailable for this selection."}
 
     def set_processing_mode(self, mode: str) -> dict[str, Any]:
-        if mode not in PROCESSING_MODES:
-            raise ValueError("Unknown processing mode.")
-        with self._imaging_command_lock:
-            settings = load_settings_dict()
-            settings["processing"] = {"mode": mode}
-            save_settings_dict(settings)
-        return {"mode": processing_mode(), "threads": thread_budget()}
+        return save_processing_mode(mode)
 
     def imaging_get_resources(self, derivatives_dir="", bids_output_dir="") -> dict[str, Any]:
         try:
