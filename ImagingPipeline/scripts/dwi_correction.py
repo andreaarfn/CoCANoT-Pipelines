@@ -113,7 +113,7 @@ def tools_for(mode):
     if sys.platform == "win32":
         raise RuntimeError("Optional DWI correction is not enabled on Windows yet. Skip to defacing.")
     result = {}
-    for name in ["bet", "eddy_cpu"] + (["topup"] if mode == "topup_eddy" else []):
+    for name in ["bet", "eddy_cpu"] + (["topup"] if mode in {"topup_eddy", "topup_eddy_joint"} else []):
         found = None
         for candidate in ([name, "eddy_openmp"] if name == "eddy_cpu" else [name]):
             found = shutil.which(candidate)
@@ -160,15 +160,14 @@ def correct(a):
     b0 = np.flatnonzero(bvals <= B0_MAX)
     if not b0.size or not np.any(bvals > B0_MAX):
         raise ValueError("DWI requires baseline and weighted volumes.")
-    shell_summary = describe_shells(bvals)
-    shell_mode = getattr(a, "shell_mode", "auto")
-    shell_range = resolve_shell_range(shell_summary, shell_mode, getattr(a, "shell_range", None),
-                                      getattr(a, "confirm_shells", False))
-    print(f"EDDY shell tolerance: {shell_range} s/mm² ({shell_mode}); original b-values retained, EDDY shell validation enabled.", flush=True)
+    primary_count = count
+    joint = a.mode == "topup_eddy_joint"
+    if joint and not getattr(a, "confirm_joint", False):
+        raise ValueError("Joint acquisition confirmation is required.")
     metadata = metadata_for(cleaned)
     rows = [acquisition_row(metadata)]
     reverse, reverse_index, reverse_bytes = None, None, 0
-    if a.mode == "topup_eddy":
+    if a.mode in {"topup_eddy", "topup_eddy_joint"}:
         if not a.reverse:
             raise ValueError("Select the matching reverse phase-encoded reference.")
         other, other_clean, reverse = scrubbed_image(a.prepared_root, a.scrubbed_root, a.reverse)
@@ -190,10 +189,23 @@ def correct(a):
         else:
             raise ValueError("Reference without b-values must be a confirmed single b=0 volume.")
         reverse_bytes = decoded_nifti_bytes(other_clean)
+        if joint:
+            if len(reverse.shape) != 4 or n < 2:
+                raise ValueError("Joint correction requires full reverse DWI.")
+            reverse_values, reverse_vectors = gradients(companion(other, ".bval"), companion(other, ".bvec"), n)
+            if not np.any(reverse_values > B0_MAX) or not np.any(reverse_values <= B0_MAX):
+                raise ValueError("Reverse DWI requires baseline and weighted volumes.")
+            bvals = np.concatenate((bvals, reverse_values))
+            bvecs = np.concatenate((bvecs, reverse_vectors), axis=1)
+            count += n
+    shell_summary = describe_shells(bvals)
+    shell_mode = getattr(a, "shell_mode", "auto")
+    shell_range = resolve_shell_range(shell_summary, shell_mode, getattr(a, "shell_range", None), getattr(a, "confirm_shells", False))
+    print(f"EDDY shell tolerance: {shell_range}; {count} volumes.", flush=True)
     tools = tools_for(a.mode)
     decoded = decoded_nifti_bytes(cleaned)
-    require_memory(8 * decoded + 2 * reverse_bytes + 512 * MIB)
-    require_disk(a.output.parent, 6 * decoded + 2 * reverse_bytes)
+    require_memory(8 * (decoded + reverse_bytes) + 512 * MIB)
+    require_disk(a.output.parent, 8 * (decoded + reverse_bytes))
     a.output.mkdir(parents=True, exist_ok=False)
     env = processing_environment()
     env["FSLOUTPUTTYPE"] = "NIFTI_GZ"
@@ -202,11 +214,22 @@ def correct(a):
         with tempfile.TemporaryDirectory(prefix="fsl-", dir=a.output) as temporary:
             work = Path(temporary)
             input_name = "dwi.nii.gz" if cleaned.name.endswith(".nii.gz") else "dwi.nii"
-            shutil.copy2(cleaned, work / input_name)
+            if joint:
+                input_name = "dwi.nii.gz"
+                combined = np.memmap(work / "combined.dat", mode="w+", dtype=np.float32, shape=(*image.shape[:3], count))
+                for offset, img in ((0, image), (primary_count, reverse)):
+                    for i in range(img.shape[3]):
+                        combined[..., offset+i] = volume(img, i)
+                combined.flush()
+                write_image(combined, image, work / input_name)
+                del combined
+                (work / "combined.dat").unlink()
+            else:
+                shutil.copy2(cleaned, work / input_name)
             np.savetxt(work / "bvals", bvals[None, :], fmt="%.17g")
             np.savetxt(work / "bvecs", bvecs, fmt="%.17g")
             np.savetxt(work / "acqparams.txt", rows, fmt=["%d", "%d", "%d", "%.17g"])
-            np.savetxt(work / "index.txt", np.ones((1, count), dtype=int), fmt="%d")
+            np.savetxt(work / "index.txt", np.array([[1]*primary_count + [2]*(count-primary_count)], dtype=int), fmt="%d")
             first = volume(image, int(b0[0]))
             topup_option = []
             if reverse is not None:
@@ -228,7 +251,7 @@ def correct(a):
                 "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected",
                 f"--b_range={shell_range}", f"--nthr={threads}"], work, env)
             result = nib.load(str(work / "eddy_corrected.nii.gz"))
-            if result.shape != image.shape:
+            if result.shape != (*image.shape[:3], count):
                 raise ValueError("EDDY changed image dimensions/volume count.")
             grid(image, result)
             rotated = work / "eddy_corrected.eddy_rotated_bvecs"
@@ -239,11 +262,11 @@ def correct(a):
             corrected.mkdir()
             out = corrected / "dwi_corrected.nii.gz"
             shutil.copy2(work / "eddy_corrected.nii.gz", out)
-            shutil.copy2(companion(source, ".bval"), companion(out, ".bval"))
+            shutil.copy2(work / "bvals", companion(out, ".bval"))
             shutil.copy2(rotated, companion(out, ".bvec"))
-            metadata.update({"CoCANoTDiffusionCorrection": a.mode, "Defaced": False,
+            metadata = {"CoCANoTDiffusionCorrection": a.mode, "Defaced": False,
                              "ReviewStatus": "Pending", "GradientDirections": "EDDY rotated b-vectors",
-                             "CoCANoTEDDYShellRange": shell_range})
+                             "CoCANoTEDDYShellRange": shell_range}
             companion(out, ".json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             qc = a.output / "qc"
             qc.mkdir()
@@ -254,7 +277,7 @@ def correct(a):
             for name in ("acqparams.txt", "index.txt", "brain_mask.nii.gz"):
                 shutil.copy2(work / name, qc / name)
             manifest = {"version": 1, "mode": a.mode, "primary": a.primary, "reverse": a.reverse or None,
-                        "volume_count": count, "primary_b0_index": int(b0[0]), "reverse_b0_index": reverse_index,
+                        "volume_count": count, "source_ranges": [{"source": a.primary, "start": 0, "stop": primary_count}] + ([{"source": a.reverse, "start": primary_count, "stop": count}] if joint else []), "primary_b0_index": int(b0[0]), "reverse_b0_index": reverse_index,
                         "phase_encoding": rows, "threads": threads,
                         "shell_range": shell_range, "shell_mode": shell_mode,
                         "shell_protocol_confirmed": getattr(a, "confirm_shells", False),
@@ -273,8 +296,9 @@ def main():
     p.add_argument("--scrubbed-root", type=Path, required=True)
     p.add_argument("--primary", required=True)
     p.add_argument("--reverse", default="")
-    p.add_argument("--mode", choices=["topup_eddy", "eddy_only"], required=True)
+    p.add_argument("--mode", choices=["topup_eddy", "topup_eddy_joint", "eddy_only"], required=True)
     p.add_argument("--confirm-reverse-b0", action="store_true")
+    p.add_argument("--confirm-joint", action="store_true")
     p.add_argument("--shell-mode", choices=["auto", "manual"], default="auto")
     p.add_argument("--shell-range", type=int)
     p.add_argument("--confirm-shells", action="store_true")
