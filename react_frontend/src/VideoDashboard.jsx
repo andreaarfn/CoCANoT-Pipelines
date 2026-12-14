@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import ProcessingModeControl from "./ProcessingModeControl";
+import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
 import { Plus, Scissors, ShieldCheck, Trash2, Video, GripVertical, RotateCcw, Play, Pause, CircleHelp } from "lucide-react";
 import "./VideoDashboard.css";
 import DictionaryForm, { validateRecordAgainstRules } from "./DictionaryForm";
@@ -885,12 +885,13 @@ function VideoStorageEstimate({clips}) {
   </section>;
 }
 function VideoResources({resources:r}) {
+  const budget = useProcessingBudget(r);
   return <section className="video-panel video-resource-panel"><h3>System resources</h3>
     <ProcessingModeControl resources={r} />
     {r?.error?<span role="status">Resource readings unavailable.</span>:<div className="video-resource-grid">
       <div><span>Available RAM</span><strong>{videoSize(r?.ram_available)}</strong><small>of {videoSize(r?.ram_total)}</small></div>
       <div><span>CPU usage</span><strong>{r?.cpu==null?"—":Math.round(r.cpu)+"%"}</strong><small>{r?.physical_cores??"—"} physical · {r?.cpu_cores??"—"} logical cores</small></div>
-      <div><span>Processing thread budget</span><strong>{r?.threads??"—"}</strong><small>Operation-dependent</small></div>
+      <div><span>Processing thread budget</span><strong>{budget}</strong><small>Operation-dependent</small></div>
       <div><span>Available storage</span><strong>{videoSize(r?.system_disk?.free)}</strong><small>of {videoSize(r?.system_disk?.total)}</small></div>
       {r?.bids_disk&&<div><span>Output storage</span><strong>{videoSize(r.bids_disk.free)}</strong><small>of {videoSize(r.bids_disk.total)}</small></div>}
     </div>}
