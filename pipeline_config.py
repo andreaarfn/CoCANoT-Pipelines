@@ -19,6 +19,7 @@ PIPELINE_SECTIONS = {
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "processing": {"mode": "balanced"},
     "electrophysiology": {
         "input_dirs": [],
         "derivatives_dir": "",
