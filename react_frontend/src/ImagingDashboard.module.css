@@ -3757,3 +3757,9 @@
 .dwiForm .infoStrip details { margin-top: 6px; }
 .dwiForm .infoStrip summary { cursor: pointer; }
 .dwiForm .infoStrip pre { overflow: auto; margin: 8px 0; }
+
+.dwiSourceChoices { display: grid; gap: 0; max-height: 190px; overflow: auto; border: 1px solid #dbe6ee; border-radius: 7px; }
+.dwiSourceChoices > label { padding: 8px 10px; border-bottom: 1px solid #edf1f4; align-items: center; }
+.dwiSourceChoices > label:last-child { border-bottom: 0; }
+.dwiSourceChoices > label > span { min-width: 0; overflow-wrap: anywhere; }
+.dwiSourceChoices > .dwiOptional { padding: 10px; }
