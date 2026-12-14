@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import ProcessingModeControl from "./ProcessingModeControl";
+import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
 
 import {
 
@@ -1636,13 +1636,14 @@ function EphysStorageEstimate({ records }) {
 }
 
 function EphysResources({ resources: r }) {
+  const budget = useProcessingBudget(r);
   return <section className={styles.resourcePanel}>
     <h3>System resources</h3>
     <ProcessingModeControl resources={r} />
     {r?.error ? <div role="status">Resource readings unavailable</div> : <div className={styles.resourceGrid}>
       <div><span>Available RAM</span><strong>{ephysSize(r?.ram_available)}</strong><small>of {ephysSize(r?.ram_total)}</small></div>
       <div><span>CPU usage</span><strong>{r?.cpu == null ? "—" : Math.round(r.cpu)+"%"}</strong><small>{r?.physical_cores ?? "—"} physical · {r?.cpu_cores ?? "—"} logical cores</small></div>
-      <div><span>Processing thread budget</span><strong>{r?.threads ?? "—"}</strong></div>
+      <div><span>Processing thread budget</span><strong>{budget}</strong></div>
       <div><span>Available storage</span><strong>{ephysSize(r?.system_disk?.free)}</strong><small>of {ephysSize(r?.system_disk?.total)}</small></div>
       {r?.derivatives_disk && <div><span>Derivatives storage</span><strong>{ephysSize(r.derivatives_disk.free)}</strong></div>}
       {r?.bids_disk && <div><span>Final output storage</span><strong>{ephysSize(r.bids_disk.free)}</strong></div>}
