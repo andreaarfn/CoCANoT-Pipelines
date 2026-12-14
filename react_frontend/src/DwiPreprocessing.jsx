@@ -18,11 +18,11 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   const [rows,setRows]=useState(null);
   const setChoice=onChoiceChange;
   const [primary,setPrimary]=useState("");
-  const [method,setMethod]=useState("eddy_only");
+  const [method,setMethod]=useState("");
   const [reverse,setReverse]=useState("");
   const [confirmReverse,setConfirmReverse]=useState(false);
-  const [shellMode,setShellMode]=useState("auto");
-  const [shellRange,setShellRange]=useState("50");
+  const [shellMode,setShellMode]=useState("manual");
+  const [shellRange,setShellRange]=useState("");
   const [confirmShells,setConfirmShells]=useState(false);
   const [files,setFiles]=useState({});
   const [originals,setOriginals]=useState([]);
@@ -47,7 +47,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   useEffect(()=>{
     generation.current++;
     setScanRetry(0);setScanDeferred(false);setScanFailed(false);
-    setRows(null);setPrimary("");setReverse("");setResult(null);setOriginals([]);setFiles({});setError("");
+    setRows(null);setPrimary("");setMethod("");setReverse("");setResult(null);setOriginals([]);setFiles({});setError("");
   },[selectionKey,ready]);
   async function run(action,commit,{isScan=false}={}) {
     if(request.current)return;
@@ -75,26 +75,21 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
   }
   function scan(){
     setScanFailed(false);
-    return run(()=>api().imaging_dwi_candidates(),value=>{setRows(value.rows);setPrimary("");setReverse("");setOriginals([]);},{isScan:true});
+    return run(()=>api().imaging_dwi_candidates(),value=>{setRows(value.rows);setPrimary("");setMethod("");setReverse("");setOriginals([]);onDwiInvalidated();},{isScan:true});
   }
   useEffect(()=>{
-    if(!ready||busy||pending||scanFailed||(rows!==null&&!scanDeferred))return;
+    if(!ready||!expanded||choice==="skip"||busy||pending||scanFailed||(rows!==null&&!scanDeferred))return;
     const timer=window.setTimeout(()=>{if(!request.current)void scan();},scanDeferred?2000:350);
     return ()=>window.clearTimeout(timer);
-  },[ready,busy,pending,selectionKey,rows,scanRetry,scanDeferred,scanFailed]);
+  },[ready,expanded,choice,busy,pending,selectionKey,rows,scanRetry,scanDeferred,scanFailed]);
   const selected=rows?.find(row=>row.value===primary);
   const candidates=(rows||[]).filter(row=>row.classification==="diffusion");
   const joint=method==="topup_eddy_joint";
-  const usesReference=method!=="eddy_only";
-  const references=joint?(selected?.joint_candidates||[]):(selected?.references||[]);
+  const usesReference=method!==""&&method!=="eddy_only";
+  const references=(rows||[]).filter(row=>row.value!==primary);
   function changePrimary(value){
     setPrimary(value);setResult(null);setReverse("");setConfirmReverse(false);setConfirmShells(false);
-    const row=rows.find(item=>item.value===value);
-    const recommendation=row?.recommendation;
-    setMethod(["topup_eddy_joint","topup_eddy"].includes(recommendation)?recommendation:"eddy_only");
-    setConfirmJoint(false);
-    const suggested=recommendation==="topup_eddy_joint"?row?.joint_candidates:row?.references?.filter(ref=>!ref.requires_b0_confirmation);
-    if(suggested?.length===1)setReverse(suggested[0].value);
+    setMethod("");setConfirmJoint(false);
   }
   async function pick(kind){
     await run(()=>api().imaging_dwi_pick_file(kind),value=>{
@@ -122,21 +117,21 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
     {expanded&&<div style={{display:"grid",gap:16}}>
       <div className={styles.dwiPanelHeading}>
       <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={scan}>
-        <RefreshCw size={13}/> {scanDeferred?"Waiting to detect…":pending && rows===null?"Detecting…":rows===null?"Detect acquisitions":"Refresh acquisitions"}
+        <RefreshCw size={13}/> {scanDeferred?"Waiting to read metadata…":pending && rows===null?"Reading metadata…":rows===null?"Read acquisition metadata":"Refresh metadata"}
       </button>
     </div>
     <section className={styles.dwiAcquisitions}>
       <div className={styles.dwiPanelHeading}>
-        <h4>Detected acquisitions{rows!==null?" ("+rows.length+")":""}</h4>
+        <h4>Acquisition metadata{rows!==null?" ("+rows.length+")":""}</h4>
       </div>
       <div className={styles.tableWrapper}>
         <table className={styles.table}>
-          <thead><tr><th>Acquisition</th><th>Type</th><th>Volumes</th><th>b0</th><th>Phase encoding</th><th>Readout (s)</th><th>Recommendation</th></tr></thead>
-          <tbody>{!rows?.length?<tr><td colSpan={7} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Detecting acquisitions…":"Not scanned"):"No diffusion candidates detected"}</td></tr>:rows.map(row=><tr key={row.value} className={(primary===row.value||(joint&&reverse===row.value))&&choice==="local"?styles.dwiSelectedRow:undefined}>
+          <thead><tr><th>Acquisition</th><th>Type</th><th>Volumes</th><th>b0</th><th>Phase encoding</th><th>Readout (s)</th><th>Input checks</th></tr></thead>
+          <tbody>{!rows?.length?<tr><td colSpan={7} className={styles.empty}>{rows===null?(scanDeferred?"Waiting for imaging requests…":pending?"Reading acquisition metadata…":"Not scanned"):"No acquisition metadata available"}</td></tr>:rows.map(row=><tr key={row.value} className={(primary===row.value||(joint&&reverse===row.value))&&choice==="local"?styles.dwiSelectedRow:undefined}>
             <td className={styles.dwiFilename}><strong title={row.value}>{name(row.value)}</strong>{row.issues?.length>0&&<details className={styles.dwiIssues}><summary>{row.issues.length} issue{row.issues.length===1?"":"s"}</summary><ul>{row.issues.map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</td>
             <td>{{diffusion:"DWI",baseline:"b0 reference",possible_diffusion:"Possible DWI",unknown:"Unknown",no_evidence:"Unconfirmed reference"}[row.classification]||row.classification}</td>
             <td>{row.volumes??"—"}</td><td>{row.b0_count??"—"}</td><td>{row.phase_encoding??"—"}</td><td title={String(row.readout_time??"")}>{row.readout_time==null?"—":Number(row.readout_time.toPrecision(7)).toString()}</td>
-            <td>{{topup_eddy_joint:"TOPUP + EDDY (joint)",topup_eddy:"TOPUP + EDDY (single)",eddy_only:"EDDY only",reference:"Reference",review:"Review required",skip:"—"}[row.recommendation]||"—"}</td>
+            <td>{row.primary_ready?"Gradient and acquisition metadata checks passed":row.issues?.length?"Review required":"—"}</td>
           </tr>)}</tbody>
         </table>
       </div>
@@ -181,14 +176,14 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
           <option value="">Select acquisition</option>{candidates.map(row=><option value={row.value} key={row.value} disabled={!row.primary_ready}>{name(row.value)}</option>)}
         </select></label>
         <label className={styles.metadataField}><span>Correction method</span><select disabled={disabled||!selected} value={primary?method:""} onChange={e=>{setMethod(e.target.value);setReverse("");setConfirmJoint(false);setConfirmReverse(false);setConfirmShells(false);setResult(null);}}>
-          {!primary&&<option value="">Select primary DWI first</option>}<option value="eddy_only">EDDY only</option><option value="topup_eddy">TOPUP + EDDY (single acquisition)</option><option value="topup_eddy_joint" disabled={!selected?.joint_candidates?.length}>TOPUP + EDDY (joint acquisitions)</option>
+          <option value="">{primary?"Select correction method":"Select primary DWI first"}</option><option value="eddy_only">EDDY only</option><option value="topup_eddy">TOPUP + EDDY (single acquisition)</option><option value="topup_eddy_joint">TOPUP + EDDY (joint acquisitions)</option>
         </select></label>
         {usesReference&&primary&&<label className={styles.metadataField}><span>{joint?"Second DWI acquisition":"Reverse phase-encoded reference"}</span><select disabled={disabled} value={reverse} onChange={e=>{setReverse(e.target.value);setConfirmReverse(false);setConfirmJoint(false);setConfirmShells(false);setResult(null);}}>
-          <option value="">Select reference</option>{references.map(ref=><option key={ref.value} value={ref.value}>{name(ref.value)} ({ref.classification==="diffusion"?"DWI":"b0/reference"})</option>)}
+          <option value="">Select reference</option>{references.map(ref=><option key={ref.value} value={ref.value}>{name(ref.value)} </option>)}
         </select></label>}
         <div className={styles.metadataField}><span className={styles.estimateLabel}>Shell tolerance <button type="button" className={styles.estimateHelpButton} aria-label="About shell tolerance" aria-expanded={help==="shell"} onClick={()=>toggleHelp("shell")}><CircleHelp size={14}/></button></span>
-          <select aria-label="Shell tolerance" disabled={disabled||!selected} value={shellMode} onChange={e=>{setShellMode(e.target.value);setConfirmShells(false);setResult(null);}}><option value="auto">Recommended{!joint&&selected?.shell_summary?.recommended_range!=null?" ("+selected.shell_summary.recommended_range+" s/mm²)":""}</option><option value="manual">Manual</option></select>
-          {help==="shell"&&<small className={styles.estimateHelpText}>EDDY groups nearby b-values into shells using this tolerance. Verify the acquisition protocol before overriding the recommended value.</small>}
+          <select aria-label="Shell tolerance" disabled={disabled||!selected} value={shellMode} onChange={e=>{setShellMode(e.target.value);setConfirmShells(false);setResult(null);}}><option value="manual">Manual entry</option></select>
+          {help==="shell"&&<small className={styles.estimateHelpText}>EDDY groups nearby b-values into shells using this tolerance. Enter the tolerance specified by your acquisition protocol; CoCANoT does not recommend a value.</small>}
         </div>
         {shellMode==="manual"&&<label className={styles.metadataField}><span>Range (s/mm²)</span><input type="number" min="1" max="250" disabled={disabled} value={shellRange} onChange={e=>{setShellRange(e.target.value);setConfirmShells(false);setResult(null);}}/></label>}
       </div>
@@ -196,7 +191,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
       {joint&&reverse&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmJoint} onChange={e=>{setConfirmJoint(e.target.checked);setResult(null);}}/> Both acquisitions belong to the same imaging session and are appropriate for joint correction.</label>}
       {selected&&<label className={styles.checkbox}><input type="checkbox" disabled={disabled} checked={confirmShells} onChange={e=>{setConfirmShells(e.target.checked);setResult(null);}}/> I have verified the acquisition shells.</label>}
       {result?.status==="configuration_only"&&<div className={styles.infoStrip} role="status"><strong>Configuration validated — {result.volume_count} planned volumes</strong>{result.joint_correction&&<div className={styles.tableWrapper}><table className={styles.table}><thead><tr><th>Source acquisition</th><th>Planned output volumes</th><th>PE row</th></tr></thead><tbody>{result.source_ranges.map(source=><tr key={source.source}><td>{name(source.source)}</td><td>{source.start+1}–{source.stop}</td><td>{source.acquisition_row}</td></tr>)}</tbody></table></div>}<details><summary>Acquisition parameters</summary><pre>{result.acqparams.map(row=>row.join(" ")).join("\n")}</pre><div>{result.index.length} volume indices · shell tolerance {result.shell_range} s/mm².</div><div>{result.warning}</div></details></div>}
-      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Experimental CPU correction</span><button type="button" className={styles.ctaButton} disabled={disabled||!selected?.primary_ready||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells}),setResult)}>Validate configuration</button></div>
+      <div className={styles.dwiFormFooter}><span className={styles.dwiOptional}>Experimental CPU correction</span><button type="button" className={styles.ctaButton} disabled={disabled||!method||!selected?.primary_ready||!shellRange||!confirmShells||(usesReference&&!reverse)||(joint&&!confirmJoint)} onClick={()=>run(()=>api().imaging_dwi_plan({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells}),setResult)}>Validate configuration</button></div>
     </section>}
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
       <div className={styles.infoStrip}>Experimental workflow: correction precedes derivative defacing. Scientific validation is pending. Use approved test data only. Outputs require separate privacy and preprocessing review.</div>
