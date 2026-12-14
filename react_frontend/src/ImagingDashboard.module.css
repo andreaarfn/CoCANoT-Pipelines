@@ -3711,3 +3711,49 @@
 .estimateHelpButton:focus-visible { outline:2px solid #367eae; outline-offset:2px; }
 .estimateHelpText { font-size:12px; line-height:1.45; color:#526c80; padding-top:4px; }
 .estimateHelpText[hidden] { display:none; }
+
+
+/* Optional diffusion workflow: reuse the imaging table, field and action styles. */
+.dwiWorkspace {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid #d5e2eb;
+  border-radius: 10px;
+  background: #f8fbfd;
+  min-width: 0;
+}
+.dwiWorkspace h3, .dwiWorkspace h4 { margin: 0; color: #344d63; }
+.dwiWorkspace h3 { font-size: 15px; font-weight: 750; }
+.dwiWorkspace h4 { font-size: 12px; font-weight: 750; }
+.dwiOptional { color: #61778b; font-size: 11px; font-weight: 500; }
+.dwiAcquisitions, .dwiChoiceBlock { display: grid; gap: 9px; min-width: 0; }
+.dwiAcquisitions .table { font-size: 11px; }
+.dwiAcquisitions .table th { font-size: 10px; }
+.dwiAcquisitions .table td { vertical-align: middle; font-variant-numeric: tabular-nums; }
+.dwiAcquisitions .dwiFilename { min-width: 140px; max-width: 320px; }
+.dwiIssues { margin-top: 5px; color: #93531c; font-size: 10px; font-weight: 500; }
+.dwiIssues summary { cursor: pointer; }
+.dwiIssues ul { margin: 6px 0 0; padding-left: 15px; line-height: 1.5; }
+.dwiChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 6px; }
+.dwiChoices button {
+  min-height: 38px; padding: 8px 10px; border: 1px solid #cbd7e1;
+  border-radius: 7px; background: white; color: #344d63;
+  font: inherit; font-size: 11px; font-weight: 750; cursor: pointer;
+}
+.dwiChoices button[aria-pressed="true"] { background: #e5f1fa; border-color: #367eae; color: #164e78; box-shadow: inset 0 0 0 1px #367eae; }
+.dwiChoices button:hover:not(:disabled) { border-color: #367eae; }
+.dwiChoices button:disabled { opacity: .55; cursor: not-allowed; }
+.dwiChoices button:focus-visible { outline: 2px solid #367eae; outline-offset: 2px; }
+.dwiForm { display: grid; gap: 14px; padding: 14px; border: 1px solid #dbe6ee; border-radius: 8px; background: white; min-width: 0; }
+.dwiFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px 16px; align-items: start; }
+.dwiFields > * { min-width: 0; }
+.dwiFileInput { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dwiFileInput input { min-width: 0; flex: 1; height: 38px; padding: 0 10px; border: 1px solid #cbd7e1; border-radius: 7px; background: #f8fbfd; color: #22354c; font: inherit; font-size: 12px; text-overflow: ellipsis; }
+.dwiFileInput button { flex: none; }
+.dwiFormFooter { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; border-top: 1px solid #edf1f4; padding-top: 12px; }
+.dwiFormFooter > span { margin-right: auto; }
+.dwiForm .infoStrip details { margin-top: 6px; }
+.dwiForm .infoStrip summary { cursor: pointer; }
+.dwiForm .infoStrip pre { overflow: auto; margin: 8px 0; }
