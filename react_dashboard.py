@@ -4097,9 +4097,66 @@ class CoCANoTAPI:
         }:
             self.imaging_stage_state["review"] = "not_started"
 
+    def _dwi_screen_current(self):
+        from ImagingPipeline.scripts.dwi_detection import scan_acquisitions
+        from ImagingPipeline.scripts.dicom_series import verified_selection
+        config = load_imaging_config()
+        stages = self._imaging_stage_paths(config)
+        if self.imaging_stage_state.get("prepare") != "complete":
+            raise ValueError("Complete Step 3A before screening DWI.")
+        if self.dicom_input_paths:
+            if not self._verify_prepare_outputs(stages):
+                raise ValueError("Current prepared outputs are not verified.")
+            paths = self._all_nifti_files(stages["converted"])
+        else:
+            paths = self._matched_selected_nifti_derivatives(stages["converted"])
+        if not paths:
+            raise ValueError("No matching prepared acquisitions.")
+        rows = scan_acquisitions(stages["converted"], stages["scrubbed"],
+                                 [p.relative_to(stages["converted"]) for p in paths],
+                                 prepared_only=True)
+        return [row for row in rows if row["classification"] != "no_evidence"
+                or row["manual_reference_possible"]]
+
     @_imaging_serialized(idle=True)
     def imaging_dwi_candidates(self):
-        raise ValueError("Diffusion correction is currently disabled. Step 3C is Deface.")
+        return {"rows": self._dwi_screen_current()}
+
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_plan(self, payload):
+        from ImagingPipeline.scripts.dwi_import import plan_correction
+        return plan_correction(self._dwi_screen_current(), **payload)
+
+    def imaging_dwi_pick_file(self, kind):
+        if kind not in {"image", "bval", "bvec", "metadata"}:
+            raise ValueError("Unsupported file type.")
+        if self._window is None:
+            return None
+        patterns = {"image": "NIfTI (*.nii;*.nii.gz)", "bval": "B-values (*.bval)",
+                    "bvec": "B-vectors (*.bvec;*.eddy_rotated_bvecs)", "metadata": "JSON (*.json)"}
+        selected = self._window.create_file_dialog(webview.FileDialog.OPEN,
+            allow_multiple=False, file_types=(patterns[kind], "All files (*.*)"))
+        return (selected if isinstance(selected, str) else selected[0]) if selected else None
+
+    @_imaging_serialized(idle=True)
+    def imaging_dwi_inspect_import(self, payload):
+        from ImagingPipeline.scripts.dwi_import import inspect_external
+        if self.ephys_process is not None:
+            raise RuntimeError("Wait for electrophysiology processing to finish.")
+        result = inspect_external(payload["image"], payload.get("bval"),
+                                  payload.get("bvec"), payload.get("metadata"))
+        original = payload.get("original")
+        if original:
+            candidates = {row["value"]: row for row in self._dwi_screen_current()}
+            if original not in candidates or candidates[original]["classification"] != "diffusion":
+                raise ValueError("Select a validated original DWI acquisition.")
+            source = candidates[original]
+            result["association"] = {"original": original, "confirmed": False,
+                "same_volume_count": source["volumes"] == result["volumes"],
+                "same_spatial_shape": source["shape"] == result["shape"][:3]}
+        else:
+            result["association"] = {"original": None, "confirmed": False}
+        return result
 
     @_imaging_serialized(idle=True)
     def imaging_get_storage_estimate(self):
