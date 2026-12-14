@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import math
+import json
+import tempfile
+import threading
+from functools import lru_cache
 import os
 import shutil
 import stat
@@ -213,13 +217,14 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
     import psutil
     memory = available_memory()
     cpu_times = psutil.cpu_times()
+    mode = processing_mode()
     result = {
         "ram_available": memory.available, "ram_total": memory.total,
         "ram_startup_required": target_memory(memory.total) + MEMORY_START_HEADROOM,
         "cpu_times": {name: float(value) for name, value in cpu_times._asdict().items()
                       if name not in {"guest", "guest_nice"}},
         "cpu_cores": psutil.cpu_count() or 1, "physical_cores": cpu_capacity()[0],
-        "processing_mode": processing_mode(), "threads": thread_budget(),
+        "processing_mode": mode, "threads": thread_budget(mode=mode),
     }
     for key, value in (("system_disk", str(Path.home())), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
         if not value:
@@ -240,18 +245,57 @@ MODE_ENV = "COCANOT_PROCESSING_MODE"
 BUDGET_ENV = "COCANOT_THREAD_BUDGET"
 
 
+_mode_lock = threading.RLock()
+_cached_mode = None
+
+
+def _mode_path():
+    from pipeline_config import get_settings_path
+    return get_settings_path().with_name("processing_mode.json")
+
+
 def processing_mode():
     inherited = os.environ.get(MODE_ENV)
     if inherited in PROCESSING_MODES:
         return inherited
-    try:
-        from pipeline_config import load_settings_dict
-        mode = load_settings_dict().get("processing", {}).get("mode", "balanced")
-        return mode if mode in PROCESSING_MODES else "balanced"
-    except (OSError, ValueError, TypeError, AttributeError):
-        return "balanced"
+    global _cached_mode
+    with _mode_lock:
+        if _cached_mode is None:
+            try:
+                path = _mode_path()
+                if path.exists():
+                    mode = json.loads(path.read_text(encoding="utf-8")).get("mode")
+                else:
+                    from pipeline_config import load_settings_dict
+                    mode = load_settings_dict().get("processing", {}).get("mode", "balanced")
+                _cached_mode = mode if isinstance(mode, str) and mode in PROCESSING_MODES else "balanced"
+            except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+                _cached_mode = "balanced"
+        return _cached_mode
 
 
+def save_processing_mode(mode):
+    """Persist only this preference, independently of large pipeline sessions."""
+    if mode not in PROCESSING_MODES:
+        raise ValueError("Unknown processing mode.")
+    global _cached_mode
+    with _mode_lock:
+        path = _mode_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump({"mode": mode}, handle)
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        _cached_mode = mode
+    return {"mode": mode, "threads": thread_budget(mode=mode)}
+
+
+@lru_cache(maxsize=1)
 def cpu_capacity():
     import psutil
     logical = psutil.cpu_count() or os.cpu_count() or 1
