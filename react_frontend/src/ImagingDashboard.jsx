@@ -2509,7 +2509,7 @@ function StorageEstimatePanel({ result }) {
     ["total", "Recommended free space", e.total_bytes, "Sum of final output, intermediate files, temporary working space and reserve. A conservative planning estimate, not a guaranteed requirement; existing reusable outputs are not deducted."],
   ] : [];
   return <section className={styles.resourcePanel}>
-    <h3>Estimated storage</h3>
+    <h3>Estimated storage requirements</h3>
     {e ? <div className={styles.resourceGrid}>
       {metrics.map(([key, label, bytes, explanation]) => (
         <div className={styles.resourceMetric} key={key}>
