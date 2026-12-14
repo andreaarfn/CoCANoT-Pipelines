@@ -218,7 +218,8 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
         "ram_startup_required": target_memory(memory.total) + MEMORY_START_HEADROOM,
         "cpu_times": {name: float(value) for name, value in cpu_times._asdict().items()
                       if name not in {"guest", "guest_nice"}},
-        "cpu_cores": psutil.cpu_count() or 1, "threads": thread_budget(),
+        "cpu_cores": psutil.cpu_count() or 1, "physical_cores": cpu_capacity()[0],
+        "processing_mode": processing_mode(), "threads": thread_budget(),
     }
     for key, value in (("system_disk", str(Path.home())), ("derivatives_disk", derivatives_dir), ("bids_disk", bids_output_dir)):
         if not value:
@@ -234,19 +235,59 @@ def system_resources(derivatives_dir="", bids_output_dir=""):
     return result
 
 
-def thread_budget(cpu_count=None):
-    if cpu_count is None:
-        try:
-            cpu_count = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cpu_count = os.cpu_count() or 1
-    return min(4, max(1, int(cpu_count) // 2))
+PROCESSING_MODES = {"eco": 25, "balanced": 50, "performance": 80}
+MODE_ENV = "COCANOT_PROCESSING_MODE"
+BUDGET_ENV = "COCANOT_THREAD_BUDGET"
 
 
-def processing_environment():
+def processing_mode():
+    inherited = os.environ.get(MODE_ENV)
+    if inherited in PROCESSING_MODES:
+        return inherited
+    try:
+        from pipeline_config import load_settings_dict
+        mode = load_settings_dict().get("processing", {}).get("mode", "balanced")
+        return mode if mode in PROCESSING_MODES else "balanced"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "balanced"
+
+
+def cpu_capacity():
+    import psutil
+    logical = psutil.cpu_count() or os.cpu_count() or 1
+    physical = psutil.cpu_count(logical=False)
+    try:
+        eligible = len(psutil.Process().cpu_affinity())
+    except (AttributeError, OSError, NotImplementedError, psutil.Error):
+        eligible = logical
+    # Restricted affinity does not reveal physical topology. Scale the
+    # physical estimate conservatively rather than counting SMT twice.
+    estimated = physical or max(1, logical // 2)
+    return max(1, min(eligible, estimated * eligible // logical)), logical
+
+
+def thread_budget(cpu_count=None, mode=None):
+    if cpu_count is None and mode is None:
+        inherited = os.environ.get(BUDGET_ENV)
+        if inherited and inherited.isdigit() and int(inherited) > 0:
+            return int(inherited)
+    cores = max(1, int(cpu_count)) if cpu_count is not None else cpu_capacity()[0]
+    mode = mode or processing_mode()
+    if mode not in PROCESSING_MODES:
+        raise ValueError("Unknown processing mode.")
+    return max(1, min(max(1, cores - 1), cores * PROCESSING_MODES[mode] // 100))
+
+
+def processing_environment(max_threads=None):
     env = os.environ.copy()
+    mode = processing_mode()
+    budget = thread_budget(mode=mode)
+    if max_threads is not None:
+        budget = min(budget, max(1, int(max_threads)))
+    env[MODE_ENV] = mode
+    env[BUDGET_ENV] = str(budget)
     for variable in THREAD_VARIABLES:
-        env[variable] = str(thread_budget())
+        env[variable] = str(budget)
     env["OMP_DYNAMIC"] = "FALSE"
     env["MKL_DYNAMIC"] = "FALSE"
     return env
