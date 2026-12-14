@@ -12,7 +12,7 @@ import numpy as np
 
 from ImagingPipeline.scripts.dwi_correction import (
     B0_MAX, acquisition_row, bvalues, companion, geometry, gradients, grid,
-    metadata_for, scrubbed_image,
+    metadata_for, scrubbed_image, contained,
 )
 
 DIFFUSION_HINT = re.compile(r"(?:^|[^a-z0-9])(?:dwi|dti|diffusion|diff|dwmri|diffusionweighted|dwm|dki|b0|bzero)(?:[^a-z0-9]|$)", re.I)
@@ -27,7 +27,7 @@ def check_sidecar_size(path):
         raise ValueError("Sidecar exceeds the screening size limit.")
 
 
-def inspect_acquisition(prepared_root, scrubbed_root, relative):
+def inspect_acquisition(prepared_root, scrubbed_root, relative, *, prepared_only=False):
     """Return public-to-local-UI details and a lazy image for spatial pairing."""
     source = Path(prepared_root) / relative
     bval, bvec = companion(source, ".bval"), companion(source, ".bvec")
@@ -41,19 +41,26 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative):
     image = None
     acq = None
     try:
-        source, clean, image = scrubbed_image(prepared_root, scrubbed_root, relative)
+        if prepared_only:
+            source = contained(prepared_root, relative)
+            clean = source
+            image = nib.load(str(source))
+            geometry(image)
+        else:
+            source, clean, image = scrubbed_image(prepared_root, scrubbed_root, relative)
     except (OSError, ValueError, RuntimeError, nib.filebasedimages.ImageFileError) as exc:
         row["issues"].append("Image/header validation failed: " + str(exc))
         return row, None, None
     count = int(image.shape[3]) if len(image.shape) == 4 else 1
     row["volumes"], row["shape"] = count, list(image.shape[:3])
+    row["voxel_sizes"] = [float(v) for v in image.header.get_zooms()[:3]]
     metadata = {}
     try:
         check_sidecar_size(companion(clean, ".json"))
         metadata = metadata_for(clean)
     except (OSError, ValueError, RuntimeError):
         pass
-    # Only scrubbed metadata is examined; do not return free text or PHI.
+    # Metadata is examined locally; do not return free text or PHI.
     descriptions = " ".join(str(metadata.get(k, "")) for k in
                             ("ImageType", "SeriesDescription", "ProtocolName", "PulseSequenceName",
                              "PulseSequenceDetails", "ScanningSequence", "ScanOptions"))
@@ -135,9 +142,9 @@ def inspect_acquisition(prepared_root, scrubbed_root, relative):
     return row, image, acq
 
 
-def scan_acquisitions(prepared_root, scrubbed_root, relative_paths):
+def scan_acquisitions(prepared_root, scrubbed_root, relative_paths, *, prepared_only=False):
     """Screen verified paths once. Pair by shape and opposite PE, then affine."""
-    items = [inspect_acquisition(prepared_root, scrubbed_root, rel) for rel in relative_paths]
+    items = [inspect_acquisition(prepared_root, scrubbed_root, rel, prepared_only=prepared_only) for rel in relative_paths]
     refs = defaultdict(list)
     for row, image, acq in items:
         if image is not None and acq is not None and (row["reference_ready"] or row["manual_reference_possible"]):
@@ -154,6 +161,7 @@ def scan_acquisitions(prepared_root, scrubbed_root, relative_paths):
             except ValueError:
                 continue
             row["references"].append({"value": ref["value"],
+                                      "classification": ref["classification"],
                                       "requires_b0_confirmation": not ref["reference_ready"]})
         row["references"].sort(key=lambda r: (r["requires_b0_confirmation"], r["value"]))
         verified = [r for r in row["references"] if not r["requires_b0_confirmation"]]
