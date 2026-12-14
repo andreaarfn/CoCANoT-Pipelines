@@ -1031,20 +1031,23 @@ export default function ImagingDashboard({
             onClick={() => runOperation("scrub")}
           />
 
+        </div>
+
+        <DwiPreprocessing ready={processStages.prepare === "complete" && !selectionBlocked}
+          scrubReady={processStages.scrub === "complete"}
+          busy={busy || selecting} selectionKey={JSON.stringify([dicomSources,niftiSources,derivativesDir,selectionUsage?.total_bytes])} />
+
+        <div className={styles.processGrid}>
           <ProcessAction
-            step="3C"
+            step="3D"
             title="Deface"
-            description="Remove facial features where applicable."
+            description="Deface original acquisitions. Preprocessed derivatives are defaced separately during Step 3C."
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
           />
-
         </div>
-
-        <DwiPreprocessing ready={processStages.prepare === "complete" && !selectionBlocked}
-          busy={busy || selecting} selectionKey={JSON.stringify([dicomSources,niftiSources,derivativesDir,selectionUsage?.total_bytes])} />
 
         <div className={styles.processFooter}>
           <label className={styles.checkbox}>
