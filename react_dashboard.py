@@ -38,7 +38,7 @@ from matplotlib import image as mpl_image
 from VideoPipeline.processing import inspect_video, save_project, load_project, render_project
 from ImagingPipeline.resource_manager import (
     SESSION_LIMIT_BYTES, SESSION_WARNING_BYTES, selection_usage, validate_selection, system_resources, estimate_selection_storage,
-    processing_environment, require_disk, thread_budget,
+    processing_environment, require_disk, thread_budget, processing_mode, PROCESSING_MODES,
     MONITORED_MEMORY_ENV, MEMORY_SAMPLE_SECONDS, MemoryWatch,
     available_memory, memory_description, require_startup_memory,
 )
@@ -910,7 +910,7 @@ class CoCANoTAPI:
                 proc = subprocess.Popen(
                     [sys.executable, "-m", "VideoPipeline.retinaface_worker"],
                     cwd=str(ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=errors, text=True, bufsize=1,
+                    stderr=errors, text=True, bufsize=1, env=processing_environment(),
                 )
                 with self._video_scan_lock:
                     if self._video_scan_job is not None and self._video_scan_job.get("id") == token:
@@ -4110,6 +4110,15 @@ class CoCANoTAPI:
             # An unreadable or unsupported header must never produce a
             # misleading partial total or block the existing input workflow.
             return {"ok": False, "error": "Storage estimate unavailable for this selection."}
+
+    def set_processing_mode(self, mode: str) -> dict[str, Any]:
+        if mode not in PROCESSING_MODES:
+            raise ValueError("Unknown processing mode.")
+        with self._imaging_command_lock:
+            settings = load_settings_dict()
+            settings["processing"] = {"mode": mode}
+            save_settings_dict(settings)
+        return {"mode": processing_mode(), "threads": thread_budget()}
 
     def imaging_get_resources(self, derivatives_dir="", bids_output_dir="") -> dict[str, Any]:
         try:
@@ -16808,10 +16817,9 @@ class CoCANoTAPI:
                 "Another operation is already running."
             )
 
-        process_options = {}
+        process_options = {"env": processing_environment(max_threads=1 if workflow == "ephys" or self.imaging_active_operation in {"scrub", "metadata_bids", "bids"} else None)}
         monitor_memory = False
         if workflow == "imaging" and self.imaging_active_operation in {"prepare", "scrub", "deface"}:
-            process_options["env"] = processing_environment()
             # Windows PyDeface crosses into a WSL guest. Host RAM and native
             # process termination do not establish the guest memory/cancellation
             # boundary, so do not relax its existing admission policy.
@@ -16827,16 +16835,15 @@ class CoCANoTAPI:
                 process_options["start_new_session"] = True
             else:
                 process_options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
-            self._imaging_log(f"Sequential imaging processing; native thread budget: {thread_budget()}.")
+            self._imaging_log(f"Sequential imaging processing; native thread budget: {process_options['env']['COCANOT_THREAD_BUDGET']} ({processing_mode()}).")
         if workflow == "ephys":
             initial = require_startup_memory()
-            process_options["env"] = processing_environment()
             process_options["env"].pop(MONITORED_MEMORY_ENV, None)
             if sys.platform != "win32":
                 process_options["start_new_session"] = True
             else:
                 process_options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
-            self._ephys_log(f"RAM preflight: {memory_description(initial)}; native thread budget: {thread_budget()}.")
+            self._ephys_log(f"RAM preflight: {memory_description(initial)}; native thread budget: {process_options['env']['COCANOT_THREAD_BUDGET']} ({processing_mode()}).")
         process = subprocess.Popen(
             command,
             cwd=str(ROOT),
