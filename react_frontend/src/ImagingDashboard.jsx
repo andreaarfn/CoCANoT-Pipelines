@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import ProcessingModeControl from "./ProcessingModeControl";
+import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
 import {
   Activity,
   ArrowLeft,
@@ -2533,6 +2533,7 @@ function StorageEstimatePanel({ result }) {
 }
 
 function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bidsOutputDir }) {
+  const budget = useProcessingBudget(resources);
   if (disksOnly && !derivativesDir && !bidsOutputDir) return null;
   const r = resources;
   const disk = (label, data) => (
@@ -2561,7 +2562,7 @@ function ImagingResourcePanel({ resources, disksOnly = false, derivativesDir, bi
               <small>{r?.cpu_cores ? `${r.physical_cores ?? "—"} physical · ${r.cpu_cores} logical cores` : "—"}</small>
             </div>
             <div className={styles.resourceMetric}>
-              <span>Processing thread budget</span><strong>{r?.threads ?? "—"}</strong>
+              <span>Processing thread budget</span><strong>{budget}</strong>
             </div>
             {disk("Available storage", r?.system_disk)}
           </>}
