@@ -277,7 +277,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
         </div>:<div className={styles.dwiGroupContent}>{groups.map((g,i)=><div key={g.id} className={styles.dwiGroupSummary}><strong>Group {i+1}</strong><GroupAcquisitions sources={g.sources} rows={rows}/></div>)}</div>}
         <div hidden={editing} className={styles.dwiGroupContent}><h4>2. Preprocessing</h4>
         {groups.filter(g=>g.confirmed).map((group)=><DwiGroup key={selectionKey+":"+group.id+":"+(group.revision||0)+":"+group.choice} rows={rows} onEditGroups={()=>setEditing(true)} scrubReady={scrubReady} busy={busy||editing} choice={group.choice} group={{...group,number:groups.indexOf(group)+1}} onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})} onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})} onChoiceChange={choice=>onGroupUpdate(group.id,{choice,jobId:"",complete:false})}/>)}
-        <span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete{dwiComplete?"":" · Step 3D locked"}</span></div>
+        <span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete</span></div>
       </>}
     </div>
   </section>;
