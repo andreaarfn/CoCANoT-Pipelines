@@ -4279,9 +4279,11 @@ class CoCANoTAPI:
         request_path = root / (job_id+".request.json")
         atomic_json(request_path,request)
         self._begin_imaging_stage("dwi", [job, request_path])
+        for later in ("deface","review","metadata_bids"):
+            self.imaging_stage_state[later]="not_started"
         try:
             self._start_process(command=[sys.executable,"-m","ImagingPipeline.scripts.dwi_workspace","--request",str(request_path)],
-                                workflow="imaging",description="Experimental diffusion preprocessing",
+                                workflow="imaging",description="DWI preprocessing",
                                 on_complete=lambda code: (request_path.unlink(missing_ok=True),self._finish_imaging_stage("dwi",code)))
         except Exception:
             request_path.unlink(missing_ok=True)
@@ -4308,6 +4310,8 @@ class CoCANoTAPI:
         from ImagingPipeline.scripts.dwi_correction import contained
         job = job_path(self._dwi_workspace_root(),job_id)
         manifest = json.loads((job/"manifest.json").read_text())
+        if manifest.get("status") not in {"pending_review","accepted","exported"}:
+            raise ValueError("Complete Step 3D before reviewing the derivative.")
         corrected = nib.load(str(files_for(job)["image"]))
         volume_index = max(0,min(int(volume_index),corrected.shape[3]-1))
         fraction = max(0.,min(float(slice_fraction),1.))
@@ -9511,7 +9515,9 @@ class CoCANoTAPI:
             command = [
                 sys.executable,
                 "-u",
-                str(IMAGING_DEFACER),
+                "-m",
+                "ImagingPipeline.scripts.dwi_workspace",
+                "--deface-root", str(self._dwi_workspace_root()), "--",
                 "--input-dir",
                 str(stages["scrubbed"]),
                 "--output-dir",

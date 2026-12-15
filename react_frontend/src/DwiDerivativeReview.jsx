@@ -18,7 +18,7 @@ export default function DwiDerivativeReview({exportOnly=false}){
  const [previewBusy,setPreviewBusy]=useState(false);
  const revision=useRef(0);
  const job=jobs.find(item=>item.id===selected);
- async function refresh(){try{const result=checked(await api().imaging_dwi_jobs());setJobs(result.jobs||[]);setSelected(old=>result.jobs?.some(item=>item.id===old)?old:result.jobs?.[0]?.id||"");}catch(e){setError(String(e?.message||e));}}
+ async function refresh(){try{const result=checked(await api().imaging_dwi_jobs());const reviewable=(result.jobs||[]).filter(item=>["pending_review","accepted","exported"].includes(item.status));setJobs(reviewable);setSelected(old=>reviewable.some(item=>item.id===old)?old:reviewable[0]?.id||"");}catch(e){setError(String(e?.message||e));}}
  useEffect(()=>{void refresh();},[]);
  useEffect(()=>{setVolume(0);setSlice(0.5);setPreview(null);setPrivacy(false);setQc(false);setNotice("");},[selected]);
  useEffect(()=>{

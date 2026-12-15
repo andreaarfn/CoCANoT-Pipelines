@@ -133,7 +133,7 @@ export default function ImagingDashboard({
       pending=true;
       try{
         const result=await api()?.imaging_dwi_jobs?.();
-        const completed=new Set((result?.jobs||[]).filter(j=>["pending_review","accepted","exported"].includes(j.status)).map(j=>j.id));
+        const completed=new Set((result?.jobs||[]).filter(j=>["pending_defacing","pending_review","accepted","exported"].includes(j.status)).map(j=>j.id));
         if(!cancelled)setDwiGate(old=>{
           if(old.key!==dwiSelectionKey||!old.groups.some(g=>!g.complete&&completed.has(g.jobId)))return old;
           return {...old,groups:old.groups.map(g=>completed.has(g.jobId)?{...g,complete:true}:g)};
@@ -1097,7 +1097,7 @@ export default function ImagingDashboard({
           <ProcessAction
             step="3D"
             title="Deface"
-            description={dwiBlocked ? "Complete Step 3C DWI preprocessing (or select Skip preprocessing) before defacing." : "Deface original acquisitions. Preprocessed derivatives are defaced separately during Step 3C."}
+            description={dwiBlocked ? "Complete Step 3C DWI preprocessing (or select Skip preprocessing) before defacing." : "Deface original acquisitions and preprocessed DWI derivatives."}
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
             state={processStages.deface} progress={activeOperation==="deface"&&stageProgress?.operation==="deface"?stageProgress:null}
             disabled={dwiBlocked || busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}

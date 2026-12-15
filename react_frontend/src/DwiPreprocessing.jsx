@@ -230,7 +230,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,progress,onDwiStarted,onDwi
     </section>}
 
     {((choice==="local"&&result?.status==="configuration_only")||(choice==="import"&&result?.status==="header_and_gradients_validated"))&&<div className={styles.dwiForm}>
-      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||numericError||baselineError||!associationConfirmed||(choice==="local"&&(!previewCurrent||shellBlocked||!confirmShells))||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import and de-identify"}</button></div>
+      <div className={styles.dwiFormFooter}>{choice==="local"&&!scrubReady&&<span className={styles.dwiOptional}>Complete Step 3B first.</span>}<button type="button" className={styles.ctaButton} disabled={disabled||sourceConflict||numericError||baselineError||!associationConfirmed||(choice==="local"&&(!previewCurrent||shellBlocked||!confirmShells))||(choice==="local"&&!scrubReady)} onClick={()=>start(choice==="local"?"correction":"import")}>{choice==="local"?"Start preprocessing":"Import preprocessed DWI"}</button></div>
     </div>}
     {group.jobId&&!dwiComplete&&<div className={styles.infoStrip} role="status">See Pipeline Log for processing status.</div>}
     {error&&choice!=="import"&&!(selected&&method)&&<div className={styles.problemBox} role="alert">{error}</div>}
