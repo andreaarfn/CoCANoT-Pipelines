@@ -3865,3 +3865,11 @@
 .dwiWorkspace .dwiFileInput input { flex: 1 1 100px; }
 .dwiWorkspace .dwiFileInput button { max-width: 100%; white-space: normal; }
 .dwiWorkspace .dwiGroupAcquisitions summary { max-width: 100%; overflow-wrap: anywhere; }
+
+/* One labeled control group for shell tolerance mode and value. */
+.dwiToleranceField { display: grid; gap: 8px; min-width: 0; font-size: 12px; font-weight: 650; color: #344d63; max-width: 620px; }
+.dwiToleranceControls { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; align-items: stretch; }
+.dwiToleranceControls select, .dwiToleranceControls input { box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 38px; border: 1px solid #cbd7e1; border-radius: 7px; background: white; color: #22354c; font: inherit; font-weight: 400; padding: 0 10px; }
+.dwiToleranceControls select { flex: 3 1 190px; }
+.dwiToleranceControls input { flex: 1 1 95px; width: 0; }
+.dwiToleranceControls :disabled { opacity: .6; }
