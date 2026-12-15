@@ -3844,10 +3844,10 @@
 
 /* Contextual DWI guidance, hidden until explicitly requested. */
 .dwiHelpLabel { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-.dwiHelp { display: inline-flex; position: relative; align-items: center; font-weight: normal; }
+.dwiHelp { display: contents; font-weight: normal; }
 .dwiHelpButton { border: 0; background: transparent; color: #52697b; padding: 2px; display: inline-flex; align-items: center; cursor: pointer; }
 .dwiHelpButton:focus-visible { outline: 2px solid #367eae; border-radius: 3px; }
-.dwiHelpText { display: block; position: absolute; top: 100%; right: 0; z-index: 20; width: min(260px, 65vw); box-sizing: border-box; white-space: normal; padding: 10px 12px; font-size: 12px; line-height: 1.5; color: #344d63; background: white; border: 1px solid #c5d4df; border-radius: 7px; box-shadow: 0 3px 12px #0002; }
+.dwiHelpText { display: block; flex: 0 0 100%; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; padding: 8px 10px; font-size: 12px; line-height: 1.5; font-weight: 400; color: #344d63; background: #f8fbfd; border: 1px solid #dbe6ee; border-radius: 6px; }
 
 /* Consistent DWI form rhythm; source values belong below controls. */
 .dwiAcquisitionFields { display: grid; gap: 12px; min-width: 0; padding: 12px 0; border-top: 1px solid #edf1f4; }
@@ -3856,3 +3856,12 @@
 .dwiWorkspace .dwiSourceNote { font-size: 11px; color: #61778b; line-height: 1.4; font-weight: 400; }
 .dwiShellSection { display: grid; gap: 12px; border-top: 1px solid #edf1f4; padding-top: 14px; min-width: 0; }
 .dwiReadOnlyValue { display: flex; align-items: center; min-height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid #dbe6ee; border-radius: 7px; background: #f8fbfd; color: #344d63; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Keep expanded guidance and DWI controls inside their parent field. */
+.dwiWorkspace .dwiHelpLabel { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.dwiWorkspace .dwiFields, .dwiWorkspace .dwiFileInput, .dwiWorkspace .dwiPanelHeading { min-width: 0; }
+.dwiWorkspace .dwiPanelHeading { flex-wrap: wrap; }
+.dwiWorkspace .dwiFileInput { flex-wrap: wrap; }
+.dwiWorkspace .dwiFileInput input { flex: 1 1 100px; }
+.dwiWorkspace .dwiFileInput button { max-width: 100%; white-space: normal; }
+.dwiWorkspace .dwiGroupAcquisitions summary { max-width: 100%; overflow-wrap: anywhere; }
