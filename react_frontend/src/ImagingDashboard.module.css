@@ -3841,3 +3841,10 @@
 .dwiGroupAcquisitions li + li { border-top: 1px solid #edf1f4; }
 .dwiGroupAcquisitions li span { min-width: 0; }
 .dwiGroupAcquisitions li small { color: #52697b; }
+
+/* Contextual DWI guidance, hidden until explicitly requested. */
+.dwiHelpLabel { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.dwiHelp { display: inline-flex; position: relative; align-items: center; font-weight: normal; }
+.dwiHelpButton { border: 0; background: transparent; color: #52697b; padding: 2px; display: inline-flex; align-items: center; cursor: pointer; }
+.dwiHelpButton:focus-visible { outline: 2px solid #367eae; border-radius: 3px; }
+.dwiHelpText { display: block; position: absolute; top: 100%; right: 0; z-index: 20; width: min(260px, 65vw); box-sizing: border-box; white-space: normal; padding: 10px 12px; font-size: 12px; line-height: 1.5; color: #344d63; background: white; border: 1px solid #c5d4df; border-radius: 7px; box-shadow: 0 3px 12px #0002; }
