@@ -61,6 +61,9 @@ def describe_shells(values):
 def resolve_shell_range(summary, mode="auto", manual=None, confirmed=False):
     """Validate user intent independently in bridge and correction worker."""
     if mode == "default":
+        minimum = summary["min_weighted"]
+        if minimum is None or minimum - summary["max_baseline"] <= DEFAULT_RANGE:
+            raise ValueError("Default shell tolerance risks combining baseline and weighted volumes.")
         return None  # Omit --b_range; use installed FSL default.
     if mode == "auto":
         selected = summary["recommended_range"]
