@@ -279,7 +279,8 @@ def convert_selection(sources, output_dir, converter, pattern, overwrite=False, 
     groups, ignored = collect_series(sources)
     print(f"Found {len(groups)} DICOM series; {sum(len(g) for g in groups)} unique image instances. Ignored {ignored} non-image/duplicate instances.", flush=True)
     keys, processed, skipped, failed = [], 0, 0, 0
-    for group in groups:
+    for index, group in enumerate(groups):
+        print(f"COCANOT_PROGRESS {index} {len(groups)} series", flush=True)
         try:
             key, status = convert_series(group, output_dir, converter, pattern, overwrite, reuse_roots)
             keys.append(key)

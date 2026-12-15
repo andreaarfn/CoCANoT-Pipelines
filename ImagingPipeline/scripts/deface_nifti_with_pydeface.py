@@ -553,7 +553,8 @@ def main() -> None:
                 except (OSError, ValueError, RuntimeError):
                     continue
 
-    for nifti_path in nifti_files:
+    for index, nifti_path in enumerate(nifti_files):
+        print(f"COCANOT_PROGRESS {index} {len(nifti_files)} images", flush=True)
         relative_path = nifti_path.relative_to(input_dir)
         relative_folder = relative_path.parent
         base = nifti_base_name(nifti_path)

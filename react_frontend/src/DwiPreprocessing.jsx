@@ -1,3 +1,4 @@
+import { ImagingStageProgress } from "./ImagingStageProgress";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, CircleHelp, RefreshCw } from "lucide-react";
 import styles from "./ImagingDashboard.module.css";
@@ -43,7 +44,7 @@ function GroupAcquisitions({sources,rows}) {
     })}</ul>}
   </details>;
 }
-function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidated,onChoiceChange,onEditGroups}) {
+function DwiGroup({scrubReady,busy,choice,group,rows,progress,onDwiStarted,onDwiInvalidated,onChoiceChange,onEditGroups}) {
   const [expanded,setExpanded]=useState(!group.complete);
   const dwiComplete=group.complete;
   const associationConfirmed=group.confirmed===true;
@@ -135,6 +136,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
       <span className={styles.dwiOptional}>{dwiComplete?"Complete":group.jobId?(busy?"Processing":"Check Pipeline Log / retry"):result?.status==="configuration_only"||result?.status==="header_and_gradients_validated"?"Validated":"Not configured"}</span>
     </div>
     <GroupAcquisitions sources={group.sources} rows={rows}/>
+    {(dwiComplete||progress&&group.jobId)&&<ImagingStageProgress progress={progress} state={dwiComplete?"complete":"running"}/>}
     <div hidden={!expanded}>
     {dwiComplete?<div className={styles.dwiFormFooter}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={onDwiInvalidated}>Reconfigure</button></div>:<div className={styles.dwiGroupContent}>
     <label className={styles.metadataField}><span className={styles.dwiHelpLabel}>Workflow<DwiHelp label="Workflow">Import uses an already corrected NIfTI and its matching gradients. Local preprocessing runs the installed FSL tools. Neither choice replaces quality review.</DwiHelp></span><select disabled={disabled} value={choice} onChange={e=>onChoiceChange(e.target.value)}><option value="">Select workflow</option><option value="local">Preprocess on CoCANoT</option><option value="import">Import preprocessed DWI</option></select></label>
@@ -237,7 +239,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,onDwiStarted,onDwiInvalidat
   </section>;
 }
 
-export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,choice,groups,onChoiceChange,onGroupAdd,onGroupRemove,onGroupUpdate,dwiComplete}) {
+export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,choice,groups,onChoiceChange,onGroupAdd,onGroupRemove,onGroupUpdate,dwiComplete,progress,activeJobId}) {
   const [expanded,setExpanded]=useState(false);
   const [rows,setRows]=useState(null);
   const [showAll,setShowAll]=useState(false);
@@ -276,7 +278,7 @@ export default function DwiPreprocessing({ready,scrubReady,busy,selectionKey,cho
           <div className={styles.dwiFormFooter}><button type="button" className={styles.ctaButton} disabled={busy||loading||!canConfirm} onClick={()=>setEditing(false)}>Confirm groups</button></div>
         </div>:<div className={styles.dwiGroupContent}>{groups.map((g,i)=><div key={g.id} className={styles.dwiGroupSummary}><strong>Group {i+1}</strong><GroupAcquisitions sources={g.sources} rows={rows}/></div>)}</div>}
         <div hidden={editing} className={styles.dwiGroupContent}><h4>2. Preprocessing</h4>
-        {groups.filter(g=>g.confirmed).map((group)=><DwiGroup key={selectionKey+":"+group.id+":"+(group.revision||0)+":"+group.choice} rows={rows} onEditGroups={()=>setEditing(true)} scrubReady={scrubReady} busy={busy||editing} choice={group.choice} group={{...group,number:groups.indexOf(group)+1}} onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})} onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})} onChoiceChange={choice=>onGroupUpdate(group.id,{choice,jobId:"",complete:false})}/>)}
+        {groups.filter(g=>g.confirmed).map((group)=><DwiGroup key={selectionKey+":"+group.id+":"+(group.revision||0)+":"+group.choice} rows={rows} progress={busy&&group.jobId===activeJobId&&!group.complete?progress:null} onEditGroups={()=>setEditing(true)} scrubReady={scrubReady} busy={busy||editing} choice={group.choice} group={{...group,number:groups.indexOf(group)+1}} onDwiStarted={jobId=>onGroupUpdate(group.id,{jobId,complete:false})} onDwiInvalidated={()=>onGroupUpdate(group.id,{jobId:"",complete:false})} onChoiceChange={choice=>onGroupUpdate(group.id,{choice,jobId:"",complete:false})}/>)}
         <span className={styles.dwiOptional}>{groups.filter(g=>g.complete).length} of {groups.length} groups complete</span></div>
       </>}
     </div>

@@ -1,3 +1,4 @@
+import { ImagingStageProgress } from "./ImagingStageProgress";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ProcessingModeControl, { useProcessingBudget } from "./ProcessingModeControl";
 import DwiPreprocessing from "./DwiPreprocessing";
@@ -96,6 +97,8 @@ export default function ImagingDashboard({
     metadata_bids: "not_started",
   });
   const [activeOperation, setActiveOperation] = useState("");
+  const [stageProgress,setStageProgress]=useState(null);
+  const [activeDwiJob,setActiveDwiJob]=useState("");
   const [dwiGate,setDwiGate]=useState({key:"",choice:"skip",groups:[]});
   const dwiNextGroup=useRef(0);
   const dwiSelectionKey=JSON.stringify([dicomSources,niftiSources,derivativesDir,bidsOutputDir,selectionUsage?.total_bytes]);
@@ -115,6 +118,7 @@ export default function ImagingDashboard({
     setDwiGate(old=>old.key===dwiSelectionKey?{...old,groups:[...old.groups,group]}:old);
   }
   function updateDwiGroup(id,change){
+    if(change.jobId)setActiveDwiJob(change.jobId);
     setDwiGate(old=>old.key===dwiSelectionKey?{...old,groups:old.groups.map(g=>g.id===id?{...g,...change}:g)}:old);
   }
   function removeDwiGroup(id){
@@ -302,6 +306,7 @@ export default function ImagingDashboard({
   }
 
   function applyState(state = {}) {
+    if(Object.prototype.hasOwnProperty.call(state,"stage_progress"))setStageProgress(state.stage_progress);
     if (Array.isArray(state.dicom_input_dirs)) setDicomSources(state.dicom_input_dirs);
     if (Array.isArray(state.nifti_input_dirs)) setNiftiSources(state.nifti_input_dirs);
     if (Array.isArray(state.raw_dicom_files)) setRawDicom(state.raw_dicom_files);
@@ -1065,7 +1070,7 @@ export default function ImagingDashboard({
             step="3A"
             title="Prepare NIfTI"
             description="Convert DICOM; stage existing NIfTI."
-            state={processStages.prepare}
+            state={processStages.prepare} progress={activeOperation==="prepare"&&stageProgress?.operation==="prepare"?stageProgress:null}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2]}
             onClick={() => runOperation("prepare")}
           />
@@ -1074,7 +1079,7 @@ export default function ImagingDashboard({
             step="3B"
             title="Scrub Headers"
             description="Remove identifying header values."
-            state={processStages.scrub}
+            state={processStages.scrub} progress={activeOperation==="scrub"&&stageProgress?.operation==="scrub"?stageProgress:null}
             disabled={busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.prepare !== "complete"}
             onClick={() => runOperation("scrub")}
           />
@@ -1086,7 +1091,7 @@ export default function ImagingDashboard({
           busy={busy || selecting} selectionKey={dwiSelectionKey}
           choice={currentDwi.choice} groups={currentDwi.groups} onChoiceChange={changeDwiChoice}
           onGroupAdd={addDwiGroup} onGroupUpdate={updateDwiGroup} onGroupRemove={removeDwiGroup}
-          dwiComplete={dwiComplete} />
+          dwiComplete={dwiComplete} activeJobId={activeDwiJob} progress={activeOperation==="dwi"&&stageProgress?.operation==="dwi"?stageProgress:null} />
 
         <div className={styles.processGrid}>
           <ProcessAction
@@ -1094,7 +1099,7 @@ export default function ImagingDashboard({
             title="Deface"
             description={dwiBlocked ? "Complete Step 3C DWI preprocessing (or select Skip preprocessing) before defacing." : "Deface original acquisitions. Preprocessed derivatives are defaced separately during Step 3C."}
             completeActionLabel={overwrite ? "Reprocess" : "Check / skip existing"}
-            state={processStages.deface}
+            state={processStages.deface} progress={activeOperation==="deface"&&stageProgress?.operation==="deface"?stageProgress:null}
             disabled={dwiBlocked || busy || selecting || selectionBlocked || !workflowCompletion[1] || !workflowCompletion[2] || processStages.scrub !== "complete"}
             onClick={() => runOperation("deface")}
           />
@@ -1445,11 +1450,13 @@ function WorkflowStatusCard({ title, description, state = "not_started" }) {
   );
 }
 
+
 function ProcessAction({
   step,
   title,
   description,
   state = "not_started",
+  progress,
   completeActionLabel = "Reprocess",
   disabled,
   onClick,
@@ -1478,6 +1485,7 @@ function ProcessAction({
       </div>
       <strong>{title}</strong>
       <p>{description}</p>
+      <ImagingStageProgress progress={progress} state={state}/>
       <span className={styles.processActionLabel}>
         {state === "complete"
           ? completeActionLabel

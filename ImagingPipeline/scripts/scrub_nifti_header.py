@@ -609,7 +609,8 @@ def main() -> None:
     skipped_count = 0
     failed_count = 0
 
-    for path in nifti_files:
+    for index, path in enumerate(nifti_files):
+        print(f"COCANOT_PROGRESS {index} {len(nifti_files)} images", flush=True)
         try:
             status = process_one_file(
                 input_path=path,

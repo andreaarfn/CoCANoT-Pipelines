@@ -4457,6 +4457,14 @@ class CoCANoTAPI:
         except (OSError, RuntimeError, ImportError, ValueError) as exc:
             return {"error": str(exc)}
 
+    def _imaging_progress_status(self):
+        import time
+        progress = dict(getattr(self, "_imaging_progress", {}))
+        if not progress or progress.get("operation") != self.imaging_active_operation:
+            return None
+        progress["elapsed_seconds"] = max(0, int(time.monotonic() - progress.pop("started")))
+        return progress
+
     def imaging_get_status(self) -> dict[str, Any]:
         """Lightweight polling endpoint: no filesystem scans."""
         running = self._imaging_starting or self.imaging_process is not None
@@ -4465,6 +4473,7 @@ class CoCANoTAPI:
             "process_running": running,
             "active_operation": self.imaging_active_operation,
             "process_stages": dict(self.imaging_stage_state),
+            "stage_progress": self._imaging_progress_status(),
             "logs": list(self.imaging_logs[-1000:]),
         }
 
@@ -6032,6 +6041,8 @@ class CoCANoTAPI:
         for later in reset_after.get(operation, ()):
             self.imaging_stage_state[later] = "not_started"
 
+        import time
+        self._imaging_progress = {"operation": operation, "started": time.monotonic(), "done": None, "total": None, "unit": "", "phase": ""}
         self.imaging_stage_state[operation] = "running"
         self.imaging_active_operation = operation
         self._imaging_cleanup_context = {
@@ -17126,6 +17137,19 @@ class CoCANoTAPI:
         )
 
     def _imaging_log(self, message: str) -> None:
+        progress = getattr(self, "_imaging_progress", None)
+        if progress and progress.get("operation") == self.imaging_active_operation:
+            if message.startswith("COCANOT_PROGRESS "):
+                parts = message.split()
+                if len(parts) == 4 and parts[1].isdigit() and parts[2].isdigit() and parts[3] in {"series", "images"}:
+                    done, total = int(parts[1]), int(parts[2])
+                    if 0 <= done < total and progress["operation"] in {"prepare", "scrub", "deface"}:
+                        self._imaging_progress = {**progress, "done": done, "total": total, "unit": parts[3]}
+                    return
+            if progress["operation"] == "dwi":
+                phase = next((label for prefix, label in (("Running topup", "TOPUP correction"), ("Running bet", "Brain mask generation"), ("Running eddy", "EDDY correction"), ("DWI correction finished", "Output verification and de-identification")) if message.startswith(prefix)), None)
+                if phase:
+                    self._imaging_progress = {**progress, "phase": phase}
         self.imaging_logs.append(
             str(message)
         )

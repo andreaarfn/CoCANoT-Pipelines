@@ -3873,3 +3873,11 @@
 .dwiToleranceControls select { flex: 3 1 190px; }
 .dwiToleranceControls input { flex: 1 1 95px; width: 0; }
 .dwiToleranceControls :disabled { opacity: .6; }
+
+.stageProgress { display:grid; gap:6px; width:100%; min-width:0; margin:4px 0; }
+.stageProgressText { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; font-size:11px; color:#52697b; font-weight:500; }
+.stageProgressTrack { height:6px; background:#e3ebf2; border-radius:5px; overflow:hidden; }
+.stageProgressFill,.stageProgressUnknown { height:100%; background:#367eae; border-radius:5px; }
+.stageProgressUnknown { width:32%; animation:stageProgressSlide 1.8s ease-in-out infinite alternate; }
+@keyframes stageProgressSlide { from { transform:translateX(0); } to { transform:translateX(212%); } }
+@media(prefers-reduced-motion:reduce) { .stageProgressUnknown { animation:none; } }

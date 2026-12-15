@@ -336,7 +336,7 @@ def correct(a):
             if not np.isfinite(mask).all() or not np.any(mask > 0) or np.all(mask > 0):
                 raise ValueError("Invalid BET brain mask.")
             run(tools["eddy_cpu"], [f"--imain={input_name}", "--mask=brain_mask.nii.gz", "--acqp=acqparams.txt",
-                "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected",
+                "--index=index.txt", "--bvals=bvals", "--bvecs=bvecs", *topup_option, "--out=eddy_corrected", "--verbose",
                 *([f"--b_range={shell_range}"] if shell_range is not None else []), f"--nthr={threads}"], work, env)
             result = nib.load(str(work / "eddy_corrected.nii.gz"))
             if result.shape != (*image.shape[:3], count):
