@@ -74,7 +74,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,progress,onDwiStarted,onDwi
   
   const planPayload=()=>({primary,method,reverse,confirm_reverse:confirmReverse,confirm_joint:confirmJoint,shell_mode:shellMode,shell_range:shellMode==="manual"?Number(shellRange):null,confirm_shells:confirmShells,manual_options:manualOptions()});
   async function start(kind){
-    await run(()=>api().imaging_dwi_start({kind,plan:planPayload(),files:{...files,originals},association_confirmed:associationConfirmed}),value=>{setResult({status:"started",job_id:value.job_id});onDwiStarted(value.job_id);});
+    await run(()=>api().imaging_dwi_start({kind,plan:planPayload(),files:{...files,originals},association_confirmed:associationConfirmed}),value=>{setResult({status:value.duplicate?"duplicate":"started",job_id:value.job_id});onDwiStarted(value.job_id);});
   }
   const generation=useRef(0);
   const request=useRef(false);
@@ -136,6 +136,7 @@ function DwiGroup({scrubReady,busy,choice,group,rows,progress,onDwiStarted,onDwi
       <span className={styles.dwiOptional}>{dwiComplete?"Complete":group.jobId?(busy?"Processing":"Check Pipeline Log / retry"):result?.status==="configuration_only"||result?.status==="header_and_gradients_validated"?"Validated":"Not configured"}</span>
     </div>
     <GroupAcquisitions sources={group.sources} rows={rows}/>
+    {result?.status==="duplicate"&&<div className={styles.infoStrip} role="status">Matching preprocessing already exists. Reusing the verified result instead of running it again.</div>}
     {(dwiComplete||progress&&group.jobId)&&<ImagingStageProgress progress={progress} state={dwiComplete?"complete":"running"}/>}
     <div hidden={!expanded}>
     {dwiComplete?<div className={styles.dwiFormFooter}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={onDwiInvalidated}>Reconfigure</button></div>:<div className={styles.dwiGroupContent}>

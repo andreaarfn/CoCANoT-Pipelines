@@ -4214,7 +4214,7 @@ class CoCANoTAPI:
 
     @_imaging_serialized(idle=True, starting=True)
     def imaging_dwi_start(self, payload):
-        from ImagingPipeline.scripts.dwi_workspace import atomic_json, digest
+        from ImagingPipeline.scripts.dwi_workspace import atomic_json, digest, configuration_fingerprint, find_duplicate
         from ImagingPipeline.scripts.dwi_import import plan_correction
         from ImagingPipeline.scripts.dwi_correction import contained, companion, tools_for
         if sys.platform == "win32":
@@ -4237,8 +4237,8 @@ class CoCANoTAPI:
                 raise ValueError("Complete Step 3B before experimental correction.")
             plan_args = payload["plan"]
             options = plan_args.get("manual_options") or {}
-            plan = plan_correction(self._dwi_screen_current(options.get("acquisitions")), **plan_args)
-            tools_for(plan["method"])
+            rows = self._dwi_screen_current(options.get("acquisitions"))
+            plan = plan_correction(rows, **plan_args)
             sources = [row["source"] for row in plan["source_ranges"]]
             dependencies = list(dict.fromkeys(sources + ([plan["reverse"]] if plan["reverse"] else [])))
             args = ["--prepared-root", str(stages["converted"]), "--scrubbed-root", str(stages["scrubbed"]),
@@ -4272,10 +4272,30 @@ class CoCANoTAPI:
                 side = companion(source,ext)
                 if side.is_file():
                     source_hashes[key][ext] = digest(side)
+        # Identity uses effective scientific settings and original acquisition
+        # identities, not group labels, confirmation flags or resource mode.
+        if kind == "correction":
+            shape = next(row["shape"] for row in rows if row["value"] == plan["primary"])
+            config_name = None
+            if plan["reverse"]:
+                config_name = options.get("topup_config") or ("b02b0.cnf" if all(n % 2 == 0 for n in shape[:3]) else "b02b0_1.cnf")
+            identity = {key:plan[key] for key in ("primary","reverse","method","acqparams","index","bvals","bvecs","topup_inputs")}
+            identity.update(shell_range=plan["shell_range"] if plan["shell_range"] is not None else 50,
+                            topup_config=config_name, bet_threshold=options.get("bet_threshold",0.5),
+                            custom_mask=digest(options["mask"]) if options.get("mask") else None)
+        else:
+            identity = {"originals":sorted(sources),
+                        "files":{key:digest(inspected[key]) for key in ("image","bval","bvec")}}
+        fingerprint = configuration_fingerprint(kind, source_hashes, identity)
+        duplicate = find_duplicate(root, fingerprint)
+        if duplicate:
+            return {"ok":True,"job_id":duplicate,"duplicate":True,**self.imaging_get_status()}
+        if kind == "correction":
+            tools_for(plan["method"])
         root.mkdir(parents=True,exist_ok=True)
         job_id = uuid.uuid4().hex
         job = root / job_id
-        request.update({"job":str(job),"sources":sources,"source_hashes":source_hashes})
+        request.update({"job":str(job),"sources":sources,"source_hashes":source_hashes,"configuration_fingerprint":fingerprint})
         request_path = root / (job_id+".request.json")
         atomic_json(request_path,request)
         self._begin_imaging_stage("dwi", [job, request_path])

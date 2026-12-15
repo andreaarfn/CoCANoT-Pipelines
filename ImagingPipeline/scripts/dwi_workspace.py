@@ -29,6 +29,30 @@ def digest(path):
     return h.hexdigest()
 
 
+def configuration_fingerprint(kind, source_hashes, identity):
+    payload = {"schema":1,"kind":kind,"sources":source_hashes,"settings":identity}
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def find_duplicate(root, fingerprint):
+    for path in sorted(Path(root).glob("*/manifest.json")):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            if manifest.get("configuration_fingerprint") != fingerprint:
+                continue
+            job = job_path(root,manifest["id"])
+            if job != path.parent.resolve():
+                continue
+            if manifest.get("status") == "pending_defacing":
+                verify_prepared(job)
+            else:
+                verify_job(job)
+            return job.name
+        except (OSError,ValueError,KeyError,TypeError,RuntimeError):
+            continue
+    return None
+
+
 def atomic_json(path, data):
     path = Path(path)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
@@ -204,7 +228,10 @@ def execute(request):
                    "source_hashes":request["source_hashes"],"source_ranges":manifest["source_ranges"],
                    "shell_range":manifest["shell_range"],"phase_encoding":manifest["phase_encoding"],
                    "threads":manifest["threads"]})
-        verify_prepared(job)
+        manifest, _ = verify_prepared(job)
+        if request.get("configuration_fingerprint"):
+            manifest["configuration_fingerprint"] = request["configuration_fingerprint"]
+            atomic_json(job/"manifest.json",manifest)
     except BaseException:
         # Preserve private partial work for diagnosis; no manifest means no review/export.
         (job/"manifest.json").unlink(missing_ok=True)
