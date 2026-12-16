@@ -138,15 +138,15 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
         </div>
         <div className={styles.recordingSubsection}>
           <h3>Temporal trimming</h3>
-          <label className={`${styles.ephysExportToggle} ${styles.recordingTrimToggle}`}><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> <Scissors size={15}/> Plan a temporal trim</label>
+          <label className={`${styles.ephysExportToggle} ${styles.recordingTrimToggle}`}><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> <Scissors size={15}/> Trim recording</label>
           {plan.trim ? <>
             <div className={styles.recordingFieldGrid}>
               <label className={styles.recordingField}>Retain from (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
               <label className={styles.recordingField}>Retain until (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
             </div>
             {valid ? <p className={styles.recordingMessage} role="status">Retained duration: {(Number(trimEnd)-Number(trimStart)).toFixed(3)} s.</p> : <div className={styles.errorBox} role="alert">Choose a valid interval within the recording.</div>}
-            <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Planning only. Processing with a trim plan is blocked until derived-recording generation is available.</div>
-          </> : <p className={styles.recordingMessage}>Keep the entire recording or plan a retained time interval.</p>}
+            <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> The original file will not be affected. Only the selected time range will be kept once trimming is available. Trimming is not yet supported during processing.</div>
+          </> : <p className={styles.recordingMessage}>Keep the entire recording or select a time range to keep.</p>}
         </div>
       </>}
       {record && !record.include && <div className={styles.recordingNotice}><Info size={16}/> This recording is currently excluded from processing.</div>}
