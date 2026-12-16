@@ -2006,6 +2006,26 @@ class CoCANoTAPI:
             "logs": list(self.ephys_logs),
         }
 
+    def _ephys_selected_preview_path(self, record_path: str) -> Path:
+        """Limit Step 1 inspection to files in the current recording selection."""
+        path = Path(str(record_path)).expanduser().resolve()
+        if not any(Path(row["edf_path"]).resolve() == path
+                   for row in _scan_edf_sources(self.ephys_sources)):
+            raise ValueError("Select an imported EDF recording first.")
+        if not path.is_file():
+            raise ValueError("The recording is no longer available.")
+        return path
+
+    def ephys_inspect_source(self, record_path: str) -> dict[str, Any]:
+        from ElectrophysiologyPipeline.recording_preview import inspect_recording
+        return inspect_recording(self._ephys_selected_preview_path(record_path))
+
+    def ephys_preview_source(self, record_path: str, channel_index: int = 0,
+                             start_seconds: float = 0, window_seconds: float = 10) -> dict[str, Any]:
+        from ElectrophysiologyPipeline.recording_preview import preview_recording
+        return preview_recording(self._ephys_selected_preview_path(record_path),
+                                 channel_index, start_seconds, window_seconds)
+
     def ephys_choose_files(self) -> dict[str, Any]:
         if self._window is None:
             return self.ephys_get_state()
