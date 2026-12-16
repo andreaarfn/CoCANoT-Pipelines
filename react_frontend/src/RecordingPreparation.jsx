@@ -141,11 +141,14 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
           </div>
         </div>
         <div className={styles.recordingSubsection}>
-          <label className={`${styles.ephysExportToggle} ${styles.recordingTrimToggle}`}><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> <Scissors size={15}/> Trim recording</label>
+          <div className={styles.recordingNav}>
+            <button type="button" className={styles.secondary} disabled={disabled || Boolean(plan.trim)} onClick={() => update({ trim:true, start:trimStart, end:trimEnd })}><Scissors size={15}/> Crop Recording</button>
+            {plan.trim && <button type="button" className={styles.secondary} disabled={disabled} onClick={() => update({ trim:false, start:"0", end:String(duration) })}>Clear crop</button>}
+          </div>
           {plan.trim && <div className={styles.recordingTrimPanel}>
             <div className={styles.recordingFieldGrid}>
-              <label className={styles.recordingField}>Retain from (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
-              <label className={styles.recordingField}>Retain until (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
+              <label className={styles.recordingField}>Start time (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
+              <label className={styles.recordingField}>End time (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
             </div>
             {valid ? <div className={styles.recordingRetainedDuration} role="status"><span>Retained duration</span><strong>{(Number(trimEnd)-Number(trimStart)).toFixed(3)} s</strong></div> : <div className={styles.errorBox} role="alert">Choose a valid interval within the recording.</div>}
             <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> The original file will not be affected. Trimming is not yet available during processing.</div>
