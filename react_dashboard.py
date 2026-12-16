@@ -1566,7 +1566,7 @@ class CoCANoTAPI:
             )
         video_id = str(metadata.get("Video ID") or "").strip()
         if not video_id:
-            raise ValueError("Enter a Video ID in Step 4 before exporting.")
+            raise ValueError("Enter a Video ID in Step 5 before exporting.")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", video_id):
             raise ValueError(
                 "Video ID may contain only letters, numbers, hyphens, and underscores."
@@ -2056,19 +2056,40 @@ class CoCANoTAPI:
 
     def _ephys_preprocessing_job(self, records, derivatives_dir):
         import pyedflib
-        from ElectrophysiologyPipeline.preprocessing import normalize_plan
+        from ElectrophysiologyPipeline.preprocessing import (
+            canonical_plan, digest, signature_from_digest, verified_output,
+        )
+        root = Path(derivatives_dir) / "_preprocessed"
         rows = []
+        hashes = {}
+        # Index manifests from earlier versions of the path-based workspace.
+        prior = {}
+        if root.is_dir():
+            for manifest in root.glob("*/recording.preprocessing.json"):
+                try:
+                    data = json.loads(manifest.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        prior.setdefault(data.get("signature"), []).append(
+                            manifest.with_name("recording.edf"))
+                except (OSError, ValueError, TypeError):
+                    continue
         for row in self._included_imaging_records(records):
             source = self._ephys_selected_preview_path(row["edf_path"])
-            plan = row.get("preprocessing") or {}
+            raw_plan = row.get("preprocessing") or {}
             with pyedflib.EdfReader(str(source)) as reader:
-                normalize_plan(reader, plan)
-            # Path key separates configurations. Worker verifies content hashes.
-            stat = source.stat()
-            key = hashlib.sha256(json.dumps([str(source), stat.st_size, stat.st_mtime_ns, plan],
-                                             sort_keys=True).encode()).hexdigest()
-            output = Path(derivatives_dir) / "_preprocessed" / key / "recording.edf"
-            rows.append({"source": str(source), "output": str(output), "plan": plan})
+                plan = canonical_plan(reader, raw_plan)
+            if source not in hashes:
+                hashes[source] = digest(source)
+            key = signature_from_digest(hashes[source], plan)
+            output = root / key / "recording.edf"
+            # Reuse a verified earlier output, including path-keyed v2 jobs.
+            legacy_key = signature_from_digest(hashes[source], raw_plan)
+            for candidate in prior.get(key, []) + prior.get(legacy_key, []):
+                if verified_output(candidate, key) or verified_output(candidate, legacy_key):
+                    output = candidate
+                    break
+            rows.append({"source": str(source), "output": str(output), "plan": plan,
+                         "signature": key, "legacy_signature": legacy_key})
         if not rows:
             raise ValueError("Include at least one recording.")
         return rows
@@ -2250,7 +2271,7 @@ class CoCANoTAPI:
             )
         if operation == "scrub":
             if mode == "local":
-                from ElectrophysiologyPipeline.preprocessing import signature, digest
+                from ElectrophysiologyPipeline.preprocessing import verified_output
                 jobs = self._ephys_preprocessing_job(records, config.electrophysiology.derivatives_dir)
                 verified = []
                 for job in jobs:
@@ -2259,7 +2280,7 @@ class CoCANoTAPI:
                     if not output.is_file() or not manifest.is_file():
                         raise ValueError("Run preprocessing with the current settings before Step 3A.")
                     saved = json.loads(manifest.read_text())
-                    if saved.get("signature") != signature(job["source"], job["plan"]) or saved.get("output_sha256") != digest(output):
+                    if not (verified_output(output, job["signature"]) or verified_output(output, job["legacy_signature"])):
                         raise ValueError("Preprocessing output no longer matches the source and settings.")
                     verified.append({"include": True, "edf_path": str(output), "preprocessing_source": job["source"]})
                 records = verified
@@ -2420,6 +2441,7 @@ class CoCANoTAPI:
                 existing_by_size.setdefault(source.stat().st_size, []).append(destination)
             relative_staged = str(destination.relative_to(staging))
             if relative_staged in used_stage_paths:
+                self._ephys_log("Skipped: duplicate EDF selection.")
                 continue
             used_stage_paths.add(relative_staged)
             selected_files.append(str(source))
