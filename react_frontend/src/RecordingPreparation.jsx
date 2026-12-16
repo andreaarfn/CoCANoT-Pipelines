@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
+import { Activity, AlertTriangle, ChevronLeft, ChevronRight, Info, Scissors } from "lucide-react";
 import styles from "./ElectrophysiologyDashboard.module.css";
 
 const bridge = () => window.pywebview?.api;
 const empty = {};
-const field = { display: "grid", gap: 5, minWidth: 130 };
-const controls = { display: "flex", flexWrap: "wrap", gap: 12, alignItems: "end" };
 
 export default function RecordingPreparation({ records, plans, onPlansChange, disabled }) {
   const [selected, setSelected] = useState("");
@@ -69,66 +68,88 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
     return x + "," + y;
   }).join(" ");
 
-  return <section style={{ border: "1px solid #cbd5e1", borderRadius: 10, padding: 16, marginTop: 16, display: "grid", gap: 12 }}>
-    <strong>Recording information and preview</strong>
-    <label style={field}>Recording
-      <select value={path || ""} onChange={e => setSelected(e.target.value)}>
-        {[...new Map(records.map(r => [r.edf_path, r])).values()].map(r =>
-          <option key={r.edf_path} value={r.edf_path}>{r.file_name} ({r.source_name})</option>)}
-      </select>
-    </label>
-    {busy && <span role="status">Reading EDF header…</span>}
-    {error && <p role="alert">{error}</p>}
-    {info?.path === path && <>
-      <div style={controls}>
-        <span>Duration: {duration.toFixed(2)} s</span>
-        <span>Channels: {channels.length}</span>
-        <span>Sampling frequencies: {[...new Set(channels.map(c => c.sampling_frequency))].sort((a,b)=>a-b).join(", ")} Hz</span>
-        <span>Size: {(info.size_bytes / 1e9).toFixed(2)} GB</span>
+  return (
+    <section className={`${styles.card} ${styles.recordingPreparation}`}>
+      <div>
+        <h2 className={styles.recordingHeading}><Activity size={19} /> Recording information and preview</h2>
+        <p className={styles.recordingIntro}>Inspect the selected EDF before processing. Source recordings remain unchanged.</p>
       </div>
-      <label style={field}>Recording type
-        <select disabled={disabled} value={plan.kind || "unspecified"} onChange={e => update({ kind: e.target.value })}>
-          <option value="unspecified">Not specified</option><option value="resting">Resting-state</option><option value="stimulated">Stimulated</option>
+      <label className={styles.recordingField}>Recording
+        <select value={path || ""} onChange={e => setSelected(e.target.value)}>
+          {[...new Map(records.map(r => [r.edf_path, r])).values()].map(r =>
+            <option key={r.edf_path} value={r.edf_path}>{r.file_name} ({r.source_name})</option>)}
         </select>
       </label>
-      {plan.kind === "stimulated" && <p role="status">Stimulation artifacts may need removal before downsampling.</p>}
-      <div style={controls}>
-        <label style={field}>Channel
-          <select value={channel} onChange={e => setChannel(Number(e.target.value))}>
-            {channels.map(c => <option key={c.index} value={c.index}>{c.label} ({c.sampling_frequency} Hz, {c.unit || "unit unspecified"})</option>)}
-          </select>
-        </label>
-        <label style={field}>Preview window
-          <select value={windowSize} onChange={e => { setWindowSize(Number(e.target.value)); setStart(s => Math.min(s, Math.max(0,duration-Number(e.target.value)))); }}>
-            {[2,5,10,30,60].map(n => <option key={n} value={n}>{n} seconds</option>)}
-          </select>
-        </label>
-        <button className={styles.secondary} onClick={() => setStart(s => Math.max(0,s-windowSize))} disabled={start <= 0}>Previous</button>
-        <button className={styles.secondary} onClick={() => setStart(s => Math.min(maxStart,s+windowSize))} disabled={start >= maxStart}>Next</button>
-      </div>
-      {previewBusy && <span role="status">Reading signal window…</span>}
-      {previewError && <p role="alert">{previewError}</p>}
-      {signal && points.length > 0 && <svg viewBox="0 0 760 205" width="100%" role="img" aria-label="Selected channel waveform">
-        <rect x="65" y="15" width="675" height="150" fill="none" stroke="#94a3b8"/>
-        <text x="60" y="25" textAnchor="end" fontSize="10" fill="currentColor">{high.toPrecision(4)}</text>
-        <text x="60" y="165" textAnchor="end" fontSize="10" fill="currentColor">{low.toPrecision(4)}</text>
-        <polyline points={graph} fill="none" stroke="#3478ae" strokeWidth="1"/>
-        <text x="65" y="185" fontSize="11" fill="currentColor">{signal.start_seconds.toFixed(3)} s</text>
-        <text x="740" y="185" textAnchor="end" fontSize="11" fill="currentColor">{signal.end_seconds.toFixed(3)} s</text>
-        <text x="400" y="200" textAnchor="middle" fontSize="11" fill="currentColor">Time (seconds) · {signal.unit || "unit unspecified"}</text>
-      </svg>}
-      <label style={field}>Position: {Math.min(start,maxStart).toFixed(2)} s
-        <input type="range" min={0} max={maxStart || 0} step={0.1} value={Math.min(start,maxStart)} onChange={e => setStart(Number(e.target.value))}/>
-      </label>
-      <label><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> Plan a temporal trim</label>
-      {plan.trim && <>
-        <div style={controls}>
-          <label style={field}>Retain from (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
-          <label style={field}>Retain until (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
+      {busy && <p className={styles.recordingMessage} role="status">Reading EDF header…</p>}
+      {error && <div className={styles.errorBox} role="alert">{error}</div>}
+      {info?.path === path && <>
+        <div className={styles.recordingSummary}>
+          <div><span>Duration</span><strong>{duration.toFixed(2)} s</strong></div>
+          <div><span>Channels</span><strong>{channels.length}</strong></div>
+          <div><span>Sampling frequencies</span><strong>{[...new Set(channels.map(c => c.sampling_frequency))].sort((a,b)=>a-b).join(", ")} Hz</strong></div>
+          <div><span>File size</span><strong>{(info.size_bytes / 1e9).toFixed(2)} GB</strong></div>
         </div>
-        <p role="status">{valid ? "Retained duration: " + (Number(trimEnd)-Number(trimStart)).toFixed(3) + " s." : "Choose a valid interval within the recording."} Planning only. Original recording remains unchanged. Processing with a trim plan is blocked until derived-recording generation is available.</p>
+        <label className={styles.recordingField}>Recording type
+          <select disabled={disabled} value={plan.kind || "unspecified"} onChange={e => update({ kind: e.target.value })}>
+            <option value="unspecified">Not specified</option>
+            <option value="resting">Resting-state</option>
+            <option value="stimulated">Stimulated</option>
+          </select>
+        </label>
+        {plan.kind === "stimulated" && <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`} role="status"><AlertTriangle size={16}/> Stimulation artifacts may need removal before downsampling.</div>}
+        <div className={styles.recordingSubsection}>
+          <h3>EDF signal preview</h3>
+          <div className={styles.recordingFieldGrid}>
+            <label className={styles.recordingField}>Channel
+              <select value={channel} onChange={e => setChannel(Number(e.target.value))}>
+                {channels.map(c => <option key={c.index} value={c.index}>{c.label} ({c.sampling_frequency} Hz, {c.unit || "unit unspecified"})</option>)}
+              </select>
+            </label>
+            <label className={styles.recordingField}>Time window
+              <select value={windowSize} onChange={e => { setWindowSize(Number(e.target.value)); setStart(s => Math.min(s, Math.max(0,duration-Number(e.target.value)))); }}>
+                {[2,5,10,30,60].map(n => <option key={n} value={n}>{n} seconds</option>)}
+              </select>
+            </label>
+          </div>
+          <div className={styles.recordingNav}>
+            <button type="button" className={styles.secondary} onClick={() => setStart(s => Math.max(0,s-windowSize))} disabled={start <= 0}><ChevronLeft size={15}/> Previous</button>
+            <button type="button" className={styles.secondary} onClick={() => setStart(s => Math.min(maxStart,s+windowSize))} disabled={start >= maxStart}>Next <ChevronRight size={15}/></button>
+          </div>
+          <div className={styles.recordingPlot} aria-busy={previewBusy}>
+            {previewBusy && <p className={styles.recordingMessage} role="status">Loading recording signals…</p>}
+            {previewError && <div className={styles.errorBox} role="alert">{previewError}</div>}
+            {!previewBusy && !previewError && !points.length && <p className={styles.recordingMessage}>No signal samples available in this window.</p>}
+            {signal && points.length > 0 && <svg viewBox="0 0 760 205" role="img" aria-label="Selected channel waveform">
+              <rect x="65" y="15" width="675" height="150" rx="4" className={styles.recordingPlotFrame}/>
+              {[0,1,2,3,4].map(i => <line key={i} x1="65" x2="740" y1={15+i*37.5} y2={15+i*37.5} className={styles.recordingPlotGrid}/>)}
+              <text x="60" y="25" textAnchor="end" fontSize="10" fill="currentColor">{high.toPrecision(4)}</text>
+              <text x="60" y="165" textAnchor="end" fontSize="10" fill="currentColor">{low.toPrecision(4)}</text>
+              <polyline points={graph} className={styles.recordingTrace}/>
+              <text x="65" y="185" fontSize="11" fill="currentColor">{signal.start_seconds.toFixed(3)} s</text>
+              <text x="740" y="185" textAnchor="end" fontSize="11" fill="currentColor">{signal.end_seconds.toFixed(3)} s</text>
+              <text x="400" y="200" textAnchor="middle" fontSize="11" fill="currentColor">Time (seconds) · {signal.unit || "unit unspecified"}</text>
+            </svg>}
+          </div>
+          <div className={`${styles.ephysPreviewWindowSlider} ${styles.recordingSlider}`}>
+            <label htmlFor="ephys-step1-start-slider">Viewing window start: {Math.min(start,maxStart).toFixed(2)} sec</label>
+            <input id="ephys-step1-start-slider" type="range" min={0} max={maxStart || 0} step={0.1} value={Math.min(start,maxStart)} onChange={e => setStart(Number(e.target.value))}/>
+            <div className={styles.ephysPreviewSliderLabels}><span>0 sec</span><span>{maxStart.toFixed(1)} sec</span></div>
+          </div>
+        </div>
+        <div className={styles.recordingSubsection}>
+          <h3>Temporal trimming</h3>
+          <label className={`${styles.ephysExportToggle} ${styles.recordingTrimToggle}`}><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> <Scissors size={15}/> Plan a temporal trim</label>
+          {plan.trim ? <>
+            <div className={styles.recordingFieldGrid}>
+              <label className={styles.recordingField}>Retain from (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
+              <label className={styles.recordingField}>Retain until (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
+            </div>
+            {valid ? <p className={styles.recordingMessage} role="status">Retained duration: {(Number(trimEnd)-Number(trimStart)).toFixed(3)} s.</p> : <div className={styles.errorBox} role="alert">Choose a valid interval within the recording.</div>}
+            <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Planning only. Processing with a trim plan is blocked until derived-recording generation is available.</div>
+          </> : <p className={styles.recordingMessage}>Keep the entire recording or plan a retained time interval.</p>}
+        </div>
       </>}
-    </>}
-    {record && !record.include && <small>This recording is currently excluded from processing.</small>}
-  </section>;
+      {record && !record.include && <div className={styles.recordingNotice}><Info size={16}/> This recording is currently excluded from processing.</div>}
+    </section>
+  );
 }
