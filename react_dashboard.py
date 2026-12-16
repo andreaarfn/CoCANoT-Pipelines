@@ -11890,6 +11890,118 @@ class CoCANoTAPI:
             raise ValueError("Select an existing output folder.")
         return str(folder)
 
+    def metadata_export_document_inventory(self, patient_id: str) -> list[dict[str, Any]]:
+        """List attached sanitized documents only, without exposing local paths."""
+        site = normalize_site_id(self.get_site_id())
+        patient = self._resolve_existing_patient_id(patient_id)
+        if not site or patient not in self.repository.patient_ids_for_site(site):
+            raise PermissionError("Select a patient at the active site.")
+        with self._metadata_document_connection() as connection:
+            rows = connection.execute(
+                """SELECT document_id, table_name, record_id, file_name, sanitized_path
+                   FROM metadata_documents WHERE site_id = ? AND patient_id = ?
+                   AND attachment_state = 'attached' AND status = 'Attached'
+                   AND table_name IN ('Clinical', 'Surgical') ORDER BY file_name, document_id""",
+                (site, patient),
+            ).fetchall()
+        root = (self._metadata_document_root() / "sanitized").resolve()
+        return [
+            {"document_id": row["document_id"], "table_name": row["table_name"],
+             "record_id": row["record_id"], "file_name": row["file_name"],
+             "available": self._export_document_source(row["sanitized_path"], root) is not None}
+            for row in rows
+        ]
+
+    @staticmethod
+    def _export_document_source(value, root):
+        try:
+            source = Path(str(value)).resolve(strict=True)
+            if source.is_relative_to(root) and source.is_file() and source.suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg"}:
+                return source
+        except (OSError, ValueError, RuntimeError):
+            pass
+        return None
+
+    def _export_selected_documents(self, site, patient, table, record_id, folder, document_ids):
+        """Copy only selected, attached sanitized files; preserve no superseded redaction copies."""
+        results = []
+        if not document_ids:
+            return results
+        if table not in {"Clinical", "Surgical"}:
+            raise ValueError("Associated documents are only supported for Clinical and Surgical records.")
+        root = (self._metadata_document_root() / "sanitized").resolve()
+        with self._metadata_document_connection() as connection:
+            rows = connection.execute(
+                """SELECT document_id, file_name, sanitized_path, document_types
+                   FROM metadata_documents WHERE site_id = ? AND patient_id = ?
+                   AND table_name = ? AND record_id = ?
+                   AND attachment_state = 'attached' AND status = 'Attached'""",
+                (site, patient, table, record_id),
+            ).fetchall()
+        by_id = {str(row["document_id"]): row for row in rows}
+        def digest(path):
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+        for document_id in dict.fromkeys(document_ids):
+            result = {"patient_id": patient, "table_name": table, "record_id": record_id,
+                      "kind": "document", "document_id": document_id}
+            temporary = None
+            try:
+                row = by_id.get(document_id)
+                if row is None:
+                    raise ValueError("Selected document is no longer attached to this record.")
+                source = self._export_document_source(row["sanitized_path"], root)
+                if source is None:
+                    raise FileNotFoundError("Sanitized document is missing or unavailable.")
+                # Keep the stored, generated filename, not an original source name.
+                name = str(row["file_name"])
+                result["file_name"] = name
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in {".", ".."} or Path(name).suffix.lower() != source.suffix.lower():
+                    raise ValueError("Unsafe sanitized document filename.")
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / name
+                sidecar = folder / (name + ".json")
+                if target.is_symlink() or sidecar.is_symlink():
+                    raise ValueError("Document export target cannot be a symbolic link.")
+                if target.resolve() == source:
+                    raise ValueError("Choose a destination outside the local document store.")
+                checksum = digest(source)
+                association = {"patient_id": patient, "table_name": table, "record_id": record_id,
+                               "document_id": document_id, "file_name": name,
+                               "document_types": json.loads(row["document_types"] or "[]"),
+                               "sha256": checksum}
+                prior = None
+                if sidecar.exists():
+                    prior = json.loads(sidecar.read_text(encoding="utf-8"))
+                    if not isinstance(prior, dict) or any(prior.get(k) != association[k] for k in ("patient_id", "table_name", "record_id", "document_id", "file_name")):
+                        raise ValueError("Destination document belongs to another attachment.")
+                identical = target.is_file() and digest(target) == checksum
+                if target.exists() and not identical:
+                    if not prior or not target.is_file() or digest(target) != prior.get("sha256"):
+                        raise FileExistsError("Destination document conflicts with an existing file.")
+                if identical and prior == association:
+                    result["status"] = "skipped"
+                else:
+                    # A new redaction replaces the older exported copy rather than archiving it.
+                    temporary = folder / ("." + name + "." + uuid.uuid4().hex + ".tmp")
+                    if not identical:
+                        shutil.copyfile(source, temporary)
+                        if digest(temporary) != checksum:
+                            raise RuntimeError("Sanitized document changed during export. Retry.")
+                        temporary.replace(target)
+                    temporary = folder / ("." + sidecar.name + "." + uuid.uuid4().hex + ".tmp")
+                    temporary.write_text(json.dumps(association, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    temporary.replace(sidecar)
+                    result["status"] = "exported"
+                result["path"] = str(target)
+            except (ValueError, OSError, TypeError, RuntimeError) as exc:
+                result.update(status="failed", message=str(exc))
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            results.append(result)
+        return results
+
     def metadata_export_records(
         self, selections: list[dict[str, Any]], output_folder: str,
     ) -> dict[str, Any]:
@@ -12001,6 +12113,16 @@ class CoCANoTAPI:
                 metadata = record.get("metadata") or {}
                 if not isinstance(metadata, dict):
                     raise ValueError("The selected record has invalid metadata.")
+                document_ids = choice.get("document_ids", [])
+                if not isinstance(document_ids, list) or len(document_ids) > 10000 or any(not isinstance(item, str) for item in document_ids):
+                    raise ValueError("Invalid associated document selection.")
+                if document_ids:
+                    doc_folder = destination / f"sub-{safe_part(normalize_patient_id(patient))}" / group / "documents" / safe_part(str(metadata.get(id_field) or record_id))
+                    if not doc_folder.resolve().is_relative_to(destination):
+                        raise ValueError("Document export target resolves outside the selected folder.")
+                    results.extend(self._export_selected_documents(site_id, patient, table, record_id, doc_folder, document_ids))
+                if choice.get("include_metadata", True) is False:
+                    continue
                 dictionary_version = (
                     str(record.get("dictionary_version") or "") if table == "Clinical" else ""
                 )
