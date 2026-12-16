@@ -2875,3 +2875,34 @@
 .estimateHelpButton:focus-visible { outline:2px solid #367eae; outline-offset:2px; }
 .resourceGrid .estimateHelpText { font-size:12px; line-height:1.45; color:#526c80; padding-top:4px; }
 .resourceGrid .estimateHelpText[hidden] { display:none; }
+
+
+/* Step 1 uses the same card, controls and waveform palette as Step 4. */
+.recordingPreparation { margin-top: 14px; display: grid; gap: 14px; min-width: 0; }
+.recordingPreparation .recordingHeading { display: flex; align-items: center; gap: 9px; color: #2e4359; margin: 0; }
+.recordingPreparation .recordingHeading svg { color: #367eae; flex: none; }
+.recordingIntro { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: #677d91; }
+.recordingField { display: grid; gap: 6px; min-width: 0; font-size: 12px; font-weight: 650; color: #30465c; }
+.recordingField select, .recordingField input:not([type=range]) { box-sizing: border-box; width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #cbd7e1; border-radius: 7px; background: #fff; color: #22354c; font: inherit; }
+.recordingField select:focus-visible, .recordingField input:focus-visible { outline: 2px solid #367eae; outline-offset: 2px; }
+.recordingField select:disabled, .recordingField input:disabled { background: #f2f6fa; opacity: .7; }
+.recordingFieldGrid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; align-items: end; }
+.recordingSummary { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,135px),1fr)); gap: 9px; }
+.recordingSummary > div { min-width: 0; display: grid; gap: 5px; padding: 11px 12px; border: 1px solid #dbe4eb; border-radius: 9px; background: #f8fbfd; align-content: start; }
+.recordingSummary span { font-size: 11px; color: #677d91; }
+.recordingSummary strong { font-size: 14px; color: #2e4359; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.recordingSubsection { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid #dce6ee; min-width: 0; }
+.recordingSubsection h3 { margin: 0; font-size: 14px; color: #344d63; }
+.recordingNav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recordingPlot { min-width: 0; min-height: 120px; border: 1px solid #d9e4ee; border-radius: 9px; background: #f8fbfd; padding: 8px; display: grid; align-content: center; overflow: hidden; }
+.recordingPlot svg { width: 100%; display: block; color: #526b83; }
+.recordingPlot .recordingPlotFrame { fill: #f2f7fa; stroke: #d9e4ee; }
+.recordingPlot .recordingPlotGrid { stroke: #dce6ee; stroke-width: .7; }
+.recordingPlot .recordingTrace { fill: none; stroke: #287aa9; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.recordingPreparation .recordingSlider { margin: 0; }
+.recordingNotice { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid #d8e4ee; border-radius: 8px; background: #f8fbfd; color: #405a71; font-size: 12px; line-height: 1.5; }
+.recordingNotice svg { flex: none; margin-top: 1px; }
+.recordingNoticeWarning { border-color: #ecd69b; background: #fff8e6; color: #846012; }
+.recordingMessage { margin: 0; font-size: 12px; line-height: 1.5; color: #526b83; }
+.recordingPreparation .recordingTrimToggle { margin: 0; }
+.recordingTrimToggle input { accent-color: #367eae; }
