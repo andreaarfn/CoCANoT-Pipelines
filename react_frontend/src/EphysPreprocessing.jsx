@@ -3,7 +3,7 @@ import { AlertTriangle, Upload, Activity } from "lucide-react";
 import styles from "./ElectrophysiologyDashboard.module.css";
 
 const api = () => window.pywebview?.api;
-const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["rate","Select target sampling frequency"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"]];
+const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"]];
 const fields = ["channel","region","x","y","z","space"];
 const key = x => String(x ?? "").trim().toLowerCase();
 export default function EphysPreprocessing({ mode, onMode, records, plans, onPlans, preparation, busy, stage, onRun, ready }) {
@@ -34,7 +34,9 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
   function toggleOperation(id) {
     let next = has(id) ? enabled.filter(v=>v!==id) : [...enabled,id];
     if (!next.includes("coreg")) next=next.filter(v=>v!=="anatomy");
-    if (!next.includes("rate")) next=next.filter(v=>v!=="downsample");
+    // Keep the existing backend dependency internal to the single UI operation.
+    next=next.filter(v=>v!=="rate");
+    if (next.includes("downsample")) next.push("rate");
     update({enabled:next});
   }
   const table = has("coreg") ? plan.table : null;
@@ -103,7 +105,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
         <div className={styles.recordingSubsection}>
           <h3>Select preprocessing operations</h3>
           <div className={styles.preprocessingChecklist}>
-            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{id==="downsample"&&sourcePlan.kind!=="resting"?<small>Set resting-state in Step 1</small>:id==="downsample"&&!has("rate")?<small>Select target frequency</small>:id==="anatomy"&&!has("coreg")?<small>Requires coregistration</small>:null}</label>)}
+            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("downsample")&&sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{id==="downsample"&&sourcePlan.kind!=="resting"?<small>Set resting-state in Step 1</small>:id==="anatomy"&&!has("coreg")?<small>Requires coregistration</small>:null}</label>)}
           </div>
         </div>
         {has("coreg") && <div className={styles.recordingSubsection}>
@@ -122,16 +124,16 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
           {has("channels")&&regions.length>0&&<div className={styles.recordingNav}><label className={styles.recordingField}>Brain region<select value={region} onChange={e=>setRegion(e.target.value)}><option value="">Select region</option>{regions.map(r=><option key={r}>{r}</option>)}</select></label><button className={styles.secondary} type="button" disabled={busy||!region||!has("channels")} onClick={()=>update({channels:[...new Set([...chosen,...channels.filter(c=>regionFor(c)===region).map(c=>c.index)])],target:null})}>Include region</button><button className={styles.secondary} type="button" disabled={busy||!region} onClick={()=>update({channels:chosen.filter(i=>regionFor(channels.find(c=>c.index===i))!==region),target:null})}>Exclude region</button></div>}
           <div style={{maxHeight:320,overflow:"auto"}}><table className={styles.table}><thead><tr>{has("channels")&&<th>Include</th>}<th>Channel</th>{has("anatomy")&&<th>Brain region</th>}<th>Hz</th>{has("quality")&&<th>Quality</th>}</tr></thead><tbody>{channels.map(c=><tr key={c.index}>{has("channels")&&<td><input type="checkbox" aria-label={"Include "+c.label} disabled={busy} checked={chosen.includes(c.index)} onChange={()=>toggle(c.index)}/></td>}<td>{c.label}</td>{has("anatomy")&&<td>{regionFor(c)||"Unmapped"}</td>}<td>{c.sampling_frequency}</td>{has("quality")&&<td>{issueMap.has(c.index)?issueMap.get(c.index).join(", ")||"No sampled concerns":"Not checked"}</td>}</tr>)}</tbody></table></div>
         </div>}
-        {(has("rate")||has("notch")||sourcePlan.trim) && <div className={styles.recordingSubsection}>
+        {(has("downsample")||has("notch")||sourcePlan.trim) && <div className={styles.recordingSubsection}>
           <h3>Signal processing</h3>
           <div className={styles.recordingFieldGrid}>
-            {has("rate")&&<label className={styles.recordingField}>Target sampling frequency<select disabled={busy||sourcePlan.kind!=="resting"} value={plan.target??""} onChange={e=>update({target:e.target.value?Number(e.target.value):null})}><option value="">Keep original</option>{targets.map(t=><option key={t} value={t}>{t} Hz</option>)}</select></label>}
+            {has("downsample")&&<label className={styles.recordingField}>Target sampling frequency<select disabled={busy||sourcePlan.kind!=="resting"} value={plan.target??""} onChange={e=>update({target:e.target.value?Number(e.target.value):null})}><option value="">Select frequency</option>{targets.map(t=><option key={t} value={t}>{t} Hz</option>)}</select></label>}
             {has("notch")&&<label className={styles.recordingField}>Notch frequency (Hz)<input type="number" disabled={busy} min="2" placeholder="Off" value={plan.notch??""} onChange={e=>update({notch:e.target.value===""?null:Number(e.target.value)})}/></label>}
           </div>
-          {has("rate")&&sourcePlan.kind!=="resting"&&<div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Downsampling requires a confirmed resting-state recording in Step 1.</div>}
+          {has("downsample")&&sourcePlan.kind!=="resting"&&<div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Downsampling requires a confirmed resting-state recording in Step 1.</div>}
           {sourcePlan.trim&&<div className={styles.recordingNotice}>Crop: {sourcePlan.start}–{sourcePlan.end} s (whole-second boundaries required).</div>}
         </div>}
-        <div className={styles.recordingSubsection}><h3>Processing summary</h3>{has("downsample")&&<div className={styles.recordingNotice}>Anti-aliasing filter applied before downsampling.</div>}<div className={styles.recordingSummary}><div><span>Channels retained</span><strong>{chosen.length} / {channels.length}</strong></div><div><span>Sampling frequency</span><strong>{has("downsample")&&plan.target?plan.target+" Hz":"Original"}</strong></div><div><span>Notch filter</span><strong>{has("notch")&&plan.notch?plan.notch+" Hz":"Off"}</strong></div><div><span>Crop</span><strong>{sourcePlan.trim?sourcePlan.start+" – "+sourcePlan.end+" s":"Full recording"}</strong></div></div></div>
+        <div className={styles.recordingSubsection}><h3>Processing summary</h3>{has("downsample")&&<div className={styles.recordingNotice}>Anti-aliasing filter applied before downsampling.</div>}<div className={styles.recordingSummary}><div><span>Channels retained</span><strong>{chosen.length} / {channels.length}</strong></div><div><span>Sampling frequency</span><strong>{has("downsample")?(plan.target?plan.target+" Hz":"Select frequency"):"Original"}</strong></div><div><span>Notch filter</span><strong>{has("notch")&&plan.notch?plan.notch+" Hz":"Off"}</strong></div><div><span>Crop</span><strong>{sourcePlan.trim?sourcePlan.start+" – "+sourcePlan.end+" s":"Full recording"}</strong></div></div></div>
       </>}
       {problems.length>0&&<div className={styles.recordingNotice} role="status">{problems.map((p,i)=><div key={i}>{p.record}: {p.issue}</div>)}</div>}
       <div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||loading||!included.length||!anyOperation||problems.length>0} onClick={onRun}>Run preprocessing</button>{stage==="running"||ready||stage==="failed"?<span className={styles.recordingNotice} role="status">{stage==="running"?"Processing…":ready?"Preprocessing complete":"Preprocessing failed"}</span>:null}</div>
