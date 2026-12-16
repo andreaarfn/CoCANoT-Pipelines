@@ -235,6 +235,7 @@ from MetadataPipeline.storage.data_link_store import PatientDataLinkStore
 from MetadataPipeline.storage.record_deletion import RecordDeletionService
 from MetadataPipeline.storage.record_repository import MetadataRepository
 from MetadataPipeline.validation import MetadataValidator, load_dictionary
+from MetadataPipeline.validation.dictionary_loader import ordered_metadata_rules
 from app.site_access import normalize_site_id
 
 from pipeline_config import (
@@ -2768,13 +2769,7 @@ class CoCANoTAPI:
             else _active_dictionary_path()
         )
         dictionary = load_dictionary(path)
-        rules = dictionary[
-            "tables"
-        ][
-            table_name
-        ][
-            "fields"
-        ]
+        rules = ordered_metadata_rules(table_name, dictionary["tables"][table_name]["fields"])
         _dictionary_version_from_table(
             dictionary,
             table_name,
@@ -7211,13 +7206,7 @@ class CoCANoTAPI:
             _active_dictionary_path()
         )
 
-        rules = dictionary[
-            "tables"
-        ][
-            "Imaging"
-        ][
-            "fields"
-        ]
+        rules = ordered_metadata_rules("Imaging", dictionary["tables"]["Imaging"]["fields"])
 
         validator = MetadataValidator(
             dictionary
