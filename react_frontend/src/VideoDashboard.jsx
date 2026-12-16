@@ -25,7 +25,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   const aiScanCancelRequested = useRef(false);
   const [notice, setNotice] = useState("");
   const [reviewed, setReviewed] = useState(initialSession?.reviewed || false);
-  const [step, setStep] = useState(initialSession?.step || 1);
+  const [step, setStep] = useState(1);
   const [patients, setPatients] = useState([]);
   const [patientsReady, setPatientsReady] = useState(false);
   const [patientId, setPatientId] = useState(initialSession?.patientId || "");
@@ -127,7 +127,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         setProject(restored);
         setSelected(restored.clips.some(clip => clip.id === saved.selected)
           ? saved.selected : restored.clips[0]?.id || null);
-        setStep([1,2,3,4].includes(Number(saved.step)) ? Number(saved.step) : 1);
+        const previousStep = Number(saved.step);
+        setStep(!String(saved.outputFolder || "").trim() ? 1 : saved.workflowVersion === 2 ? ([1,2,3,4,5].includes(previousStep) ? previousStep : 1) : ([1,2,3,4].includes(previousStep) ? previousStep+1 : 1));
         setPatientId(saved.patientId || "");
         setLinkedTable(saved.linkedTable || "");
         setLinkedRecordId(saved.linkedRecordId || "");
@@ -151,7 +152,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   useEffect(() => {
     if (!sessionLoaded) return;
     const snapshot = {
-      project, selected, step, patientId, linkedTable, linkedRecordId,
+      project, selected, step, workflowVersion: 2, patientId, linkedTable, linkedRecordId,
       outputFolder, videoMetadata,
     };
     latestSession.current = snapshot;
@@ -203,7 +204,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   useEffect(() => {
     let active = true;
     setPatientRecords(null);
-    if (!existingPatientId || step !== 4) return () => {active=false;};
+    if (!existingPatientId || step !== 5) return () => {active=false;};
     async function loadRecords() {
       try {
         const site = await bridge()?.get_site_id?.();
@@ -215,7 +216,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
     return () => {active=false;};
   }, [existingPatientId,step]);
   useEffect(() => {
-    if (step !== 4) return;
+    if (step !== 5) return;
     let active = true;
     async function loadVideoRules() {
       try {
@@ -601,7 +602,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         canonicalId = result?.patient_id || normalizedPatientId;
       }
       onCreateClinicalAssessment(canonicalId, {
-        project, selected, step: 4, patientId: canonicalId, outputFolder,
+        project, selected, step: 5, workflowVersion: 2, patientId: canonicalId, outputFolder,
         linkedTable: "", linkedRecordId: "", reviewed: false, videoMetadata
       });
     } catch (error) {
@@ -633,16 +634,17 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   return <div className="video-workspace">
     <header className="video-header"><h1>Video de-identification</h1></header>
     <nav className="video-steps" aria-label="Video processing steps">
-      {["Select Video", "Process Video", "Review", "Export"].map((name,i)=><button type="button" key={name} className={`video-step ${step===i+1?"video-step-active":""}`} aria-current={step===i+1?"step":undefined} disabled={(i>0&&!project.clips.length)||busy} onClick={()=>{setStep(i+1);setMaskMode(false);player.current?.pause();}}>
+      {["Set Output Folder", "Select Video", "Process Video", "Review", "Export"].map((name,i)=><button type="button" key={name} className={`video-step ${step===i+1?"video-step-active":""}`} aria-current={step===i+1?"step":undefined} disabled={busy || (i>0&&!outputFolder.trim()) || (i>1&&!project.clips.length)} onClick={()=>{setStep(i+1);setMaskMode(false);player.current?.pause();}}>
         <span className="video-step-number">{i+1}</span>
         <span className="video-step-name">{name}</span>
       </button>)}
     </nav>
-    {step===1 && <section className="video-panel video-stage">
+    {step===1 && <section className="video-panel video-stage"><h2>Set output folder</h2><label className="video-folder-field"><span>Output folder</span><div className="video-folder-control"><input type="text" aria-label="Output folder" placeholder="Select an output folder" value={outputFolder} onChange={event=>{setOutputFolder(event.target.value);setExportRecord(null);setReviewed(false);}} disabled={busy}/><button type="button" disabled={busy} onClick={pickOutputFolder}>Browse…</button></div></label><div className="video-import-actions"><button className="video-primary" disabled={busy||!outputFolder.trim()} onClick={()=>setStep(2)}>Continue to Select Video</button></div></section>}
+    {step===2 && <section className="video-panel video-stage">
       <h2>Select Video</h2>
       <div className="video-import-actions">
         <button className="video-primary" onClick={addVideos} disabled={busy}><Plus size={16}/> Add files</button>
-        <button onClick={()=>setStep(2)} disabled={busy || project.clips.length===0}>Continue to Process Video</button>
+        <button onClick={()=>setStep(3)} disabled={busy || !outputFolder.trim() || project.clips.length===0}>Continue to Process Video</button>
       </div>
       {project.clips.length>0 && <div className="video-import-list" aria-label="Imported recordings">
         <div className="video-selection-summary">
@@ -666,11 +668,11 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       </div>}
       {project.clips.length>0 && <VideoStorageEstimate clips={project.clips} />}
     </section>}
-    {step===2 && <section className="video-panel video-stage"><h2>Process Video</h2></section>}
-    {step===3 && <section className="video-panel video-stage"><h2>Review</h2></section>}
-    {step===4 && <section className="video-panel video-stage"><h2>Export</h2></section>}
-    {step===3 && <>{totalPending>0 && <div className="video-notice" role="alert">{totalPending} AI face suggestions are awaiting review. Return to Process Video, select each clip, and accept or reject them before export.</div>}<CombinedVideoReview clips={project.clips} trackedRegion={trackedRegion} /></>}
-    {step===2 && <div className="video-layout"><section className="video-panel video-preview-panel"><div className="video-panel-title"><Video size={18}/> Preview {clip && <small>{clip.name}</small>}</div>
+    {step===3 && <section className="video-panel video-stage"><h2>Process Video</h2></section>}
+    {step===4 && <section className="video-panel video-stage"><h2>Review</h2></section>}
+    {step===5 && <section className="video-panel video-stage"><h2>Export</h2></section>}
+    {step===4 && <>{totalPending>0 && <div className="video-notice" role="alert">{totalPending} AI face suggestions are awaiting review. Return to Process Video, select each clip, and accept or reject them before export.</div>}<CombinedVideoReview clips={project.clips} trackedRegion={trackedRegion} /></>}
+    {step===3 && <div className="video-layout"><section className="video-panel video-preview-panel"><div className="video-panel-title"><Video size={18}/> Preview {clip && <small>{clip.name}</small>}</div>
       <div className="video-player" ref={frame} style={{cursor:maskMode?"crosshair":"pointer"}}>
         {clip ? <><video key={clip.id} ref={player} src={clip.preview_url || ""} playsInline preload="metadata" muted={Boolean(clip.remove_audio)}
           onClick={toggleClipPlayback}
@@ -699,7 +701,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       <div className="video-scrub"><button type="button" aria-label={isPlaying?"Pause video":"Play video"} onClick={toggleClipPlayback} disabled={!clip || busy || maskMode}>{isPlaying?<Pause size={16}/>:<Play size={16}/>} {isPlaying?"Pause":"Play"}</button><input type="range" aria-label="Video playhead, also used for Split at playhead" min="0" max={duration||1} step="0.033" value={cursor} disabled={!clip || busy} onChange={e=>{const time=Number(e.target.value);setCursor(time);if(player.current)player.current.currentTime=clip.start+time;}}/><span>{seconds(cursor)} / {seconds(duration)} s</span></div>
       
       
-      </section>{step===2 && <aside className="video-panel video-properties"><h2>Editing Tools</h2>{clip ? <>
+      </section>{step===3 && <aside className="video-panel video-properties"><h2>Editing Tools</h2>{clip ? <>
       <div className="video-edit-action"><strong>Audio</strong><label className="video-audio-option"><input type="checkbox" checked={Boolean(clip.remove_audio)} disabled={busy || clip.audio === false} onChange={e=>mutateClip(c=>({...c,remove_audio:e.target.checked}))}/><span>{clip.audio === false ? "No audio in this clip" : "Remove audio from this clip"}</span></label></div>
       <div className="video-edit-action"><strong>Split clip</strong><button disabled={!clip || busy || cursor <= .05 || cursor >= duration-.05} onClick={split}><Scissors size={16}/> Split at playhead</button></div>
       <div className="video-trim-editor">
@@ -770,27 +772,27 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         <div className="video-fields">{["start","end"].map(k=><label key={k}>{k} (s)<input type="number" step="0.01" min="0" max={duration} value={seconds(m[k])} onChange={e=>mutateClip(c=>({...c,masks:c.masks.map(x=>x.id===m.id?{...x,keyframes:[],tracked_until:null,[k]:clamp(Number(e.target.value),0,duration)}:x)}))}/></label>)}</div>
       </div>)}
       </> : <p>Select a clip to inspect and edit.</p>}</aside>}</div>}
-    {step===2 && <section className="video-panel video-timeline">
+    {step===3 && <section className="video-panel video-timeline">
       <div className="video-panel-title">Timeline <small>{project.clips.length} clips · {seconds(combinedDuration)} seconds</small></div>
-      {step===2 && <div className="video-timeline-toolbar"><button onClick={addVideos} disabled={busy}><Plus size={15}/> Add clips</button></div>}
+      {step===3 && <div className="video-timeline-toolbar"><button onClick={addVideos} disabled={busy}><Plus size={15}/> Add clips</button></div>}
       <div className="video-clips">
         {project.clips.map((c,i)=><div key={c.id} className={`video-clip ${clip?.id===c.id?"video-selected":""}`}
-          draggable={!busy && step===2} onDragStart={e=>{draggedClip.current=c.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",c.id);}}
+          draggable={!busy && step===3} onDragStart={e=>{draggedClip.current=c.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",c.id);}}
           onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect="move";}}
           onDrop={e=>{e.preventDefault();const source=draggedClip.current;draggedClip.current=null;reorderClip(source,c.id);}}
           onDragEnd={()=>{draggedClip.current=null;}}
           onClick={()=>selectClip(c)} role="button" tabIndex={0}
           onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectClip(c);}}}>
-          <div className="video-clip-art">{step===2 && <GripVertical size={17}/>}<Video size={23}/><span>Clip {i+1}</span></div>
+          <div className="video-clip-art">{step===3 && <GripVertical size={17}/>}<Video size={23}/><span>Clip {i+1}</span></div>
           <strong title={c.name}>{c.name}</strong>
           <small>{seconds(c.end-c.start)}s · {c.masks.length} censor boxes</small>
-          {step===2 && <div className="video-clip-buttons"><button title="Remove clip" aria-label={`Remove ${c.name}`} onClick={e=>{e.stopPropagation();setProject(p=>({...p,clips:p.clips.filter(x=>x.id!==c.id)}));if(selected===c.id)setSelected(null);setReviewed(false);}}><Trash2 size={15}/></button></div>}
+          {step===3 && <div className="video-clip-buttons"><button title="Remove clip" aria-label={`Remove ${c.name}`} onClick={e=>{e.stopPropagation();setProject(p=>({...p,clips:p.clips.filter(x=>x.id!==c.id)}));if(selected===c.id)setSelected(null);setReviewed(false);}}><Trash2 size={15}/></button></div>}
         </div>)}
-        {step===2 && <button className="video-add-tile" onClick={addVideos} disabled={busy}><Plus size={24}/><span>Add another clip</span></button>}
+        {step===3 && <button className="video-add-tile" onClick={addVideos} disabled={busy}><Plus size={24}/><span>Add another clip</span></button>}
       </div>
       
     </section>}
-    {step===4 && <section className="video-panel video-export"><div><label className="video-folder-field"><span>Output folder</span><div className="video-folder-control"><input type="text" aria-label="Output folder" placeholder="Select an output folder" value={outputFolder} onChange={event=>{setOutputFolder(event.target.value);setExportRecord(null);setReviewed(false);}} disabled={busy}/><button type="button" disabled={busy} onClick={pickOutputFolder}>Browse…</button></div></label><label className="video-patient-field">CoCANoT Patient ID <input type="text" list="video-patient-ids" placeholder="Enter CoCANoT Patient ID" value={patientId} onChange={e=>{setPatientId(e.target.value);setLinkedTable("");setLinkedRecordId("");setReviewed(false);setExportRecord(null);}} autoComplete="off" disabled={busy}/><datalist id="video-patient-ids">{patients.map(p=><option key={p.patient_id} value={p.patient_id}/>)}</datalist></label>
+    {step===5 && <section className="video-panel video-export"><div><div className="video-folder-field"><span>Output folder</span><strong style={{overflowWrap:"anywhere"}}>{outputFolder}</strong><button type="button" disabled={busy} onClick={()=>setStep(1)}>Change output folder</button></div><label className="video-patient-field">CoCANoT Patient ID <input type="text" list="video-patient-ids" placeholder="Enter CoCANoT Patient ID" value={patientId} onChange={e=>{setPatientId(e.target.value);setLinkedTable("");setLinkedRecordId("");setReviewed(false);setExportRecord(null);}} autoComplete="off" disabled={busy}/><datalist id="video-patient-ids">{patients.map(p=><option key={p.patient_id} value={p.patient_id}/>)}</datalist></label>
       {normalizedPatientId && patientsReady && <div className="video-patient-status">
         {existingPatientId
           ? <>Patient {existingPatientId}{patientRecords?.clinical?.length ? " — Clinical Assessment available" : " — Clinical Assessment required"}</>
@@ -831,8 +833,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
               }}
             />}
       </div><label className="video-checkbox"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/> I have reviewed the video and can confirm all PHI has been censored or removed.</label></div><button className="video-primary" onClick={exportVideo} disabled={busy || totalPending>0 || !clip || !reviewed || !outputFolder.trim() || !existingPatientId || !patientRecords?.clinical?.length || !videoRules || Boolean(linkedTable && !linkedRecordId)}>{busy?"Processing…":"Export to Patient Data Review"}</button></section>}
-    {step===4 && exportRecord && <div className="video-notice" role="status"><strong>Video linked to patient {exportRecord.patient_id}</strong><p>Video saved locally: {exportRecord.path}</p>{exportRecord.metadata_path && <p>Metadata JSON saved locally: {exportRecord.metadata_path}</p>}{exportRecord.linked_table && <p>Linked to {exportRecord.linked_table} record {exportRecord.linked_record_id}.</p>}</div>}
-    {step>1 && step<4 && <div className="video-stage-navigation"><button onClick={()=>setStep(step-1)}>← Previous step</button><button className="video-primary" onClick={()=>{player.current?.pause();setMaskMode(false);setStep(step+1);}}>Continue →</button></div>}
+    {step===5 && exportRecord && <div className="video-notice" role="status"><strong>Video linked to patient {exportRecord.patient_id}</strong><p>Video saved locally: {exportRecord.path}</p>{exportRecord.metadata_path && <p>Metadata JSON saved locally: {exportRecord.metadata_path}</p>}{exportRecord.linked_table && <p>Linked to {exportRecord.linked_table} record {exportRecord.linked_record_id}.</p>}</div>}
+    {step>1 && step<5 && <div className="video-stage-navigation"><button disabled={busy} onClick={()=>setStep(step-1)}>← Previous step</button><button className="video-primary" disabled={busy || !outputFolder.trim() || !project.clips.length} onClick={()=>{player.current?.pause();setMaskMode(false);setStep(step+1);}}>Continue →</button></div>}
     {notice && <div className="video-notice" role="status">{notice}</div>}
     <VideoResources resources={resources} />
     <section className="video-panel video-resource-log">
