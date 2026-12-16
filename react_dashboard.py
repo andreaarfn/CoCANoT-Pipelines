@@ -4280,16 +4280,24 @@ class CoCANoTAPI:
             if plan["reverse"]:
                 config_name = options.get("topup_config") or ("b02b0.cnf" if all(n % 2 == 0 for n in shape[:3]) else "b02b0_1.cnf")
             identity = {key:plan[key] for key in ("primary","reverse","method","acqparams","index","bvals","bvecs","topup_inputs")}
-            identity.update(shell_range=plan["shell_range"] if plan["shell_range"] is not None else 50,
+            from ImagingPipeline.scripts.dwi_correction import baseline_index
+            primary_row = next(row for row in rows if row["value"] == plan["primary"])
+            identity.update(primary_b0=baseline_index(primary_row["b0_indices"],options.get("primary_b0")),
+                            shell_range=plan["shell_range"] if plan["shell_range"] is not None else 50,
                             topup_config=config_name, bet_threshold=options.get("bet_threshold",0.5),
                             custom_mask=digest(options["mask"]) if options.get("mask") else None)
         else:
             identity = {"originals":sorted(sources),
                         "files":{key:digest(inspected[key]) for key in ("image","bval","bvec")}}
         fingerprint = configuration_fingerprint(kind, source_hashes, identity)
-        duplicate = find_duplicate(root, fingerprint)
+        legacy_identity = dict(identity)
+        legacy_baseline = legacy_identity.pop("primary_b0",None)
+        legacy_fingerprint = configuration_fingerprint(kind,source_hashes,legacy_identity)
+        duplicate = find_duplicate(root, fingerprint, self._imaging_log, legacy_fingerprint=legacy_fingerprint, primary_b0=legacy_baseline)
         if duplicate:
+            self._imaging_log("DWI duplicate: verified existing configuration reused; no new processing launched.")
             return {"ok":True,"job_id":duplicate,"duplicate":True,**self.imaging_get_status()}
+        self._imaging_log("DWI duplicate check: no verified matching fingerprint in the current workspace.")
         if kind == "correction":
             tools_for(plan["method"])
         root.mkdir(parents=True,exist_ok=True)
@@ -10760,8 +10768,13 @@ class CoCANoTAPI:
             message = "Imaging is finishing verification. Wait for the current step to settle."
             return {**self.imaging_get_status(), "ok": False, "request_conflict": True,
                     "message": message, "problems": [message]}
+        try:
+            self._stop_process("imaging")
+        except (OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
+            message = f"Stop could not be confirmed: {exc}"
+            self._imaging_log(message)
+            return {**self.imaging_get_status(),"ok":False,"message":message,"problems":[message]}
         self.imaging_stage_state[operation] = "stopped"
-        self._stop_process("imaging")
         removed = self._cleanup_stopped_imaging_stage(
             operation
         )
@@ -17443,6 +17456,11 @@ class CoCANoTAPI:
                 import os
                 import signal
                 import time
+                import psutil
+                try:
+                    tracked = psutil.Process(process.pid).children(recursive=True)
+                except psutil.NoSuchProcess:
+                    tracked = []
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
@@ -17454,6 +17472,12 @@ class CoCANoTAPI:
                         os.killpg(process.pid, 0)
                     except ProcessLookupError:
                         break
+                    except PermissionError:
+                        # macOS can deny the group probe after the worker exits.
+                        # Confirm the worker and tracked descendants separately.
+                        if process.poll() is not None and all(not child.is_running() or child.status()==psutil.STATUS_ZOMBIE for child in tracked):
+                            break
+                        raise RuntimeError("Could not confirm process group termination. Do not restart processing yet.")
                     time.sleep(0.1)
                 else:
                     try:
@@ -17461,6 +17485,9 @@ class CoCANoTAPI:
                     except ProcessLookupError:
                         pass
                 process.wait(timeout=5)
+                _, alive = psutil.wait_procs(tracked, timeout=5)
+                if any(child.is_running() and child.status()!=psutil.STATUS_ZOMBIE for child in alive):
+                    raise RuntimeError("Some processing descendants did not stop. Do not restart processing yet.")
             else:
                 import psutil
                 try:

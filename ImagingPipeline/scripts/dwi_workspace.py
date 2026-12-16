@@ -34,12 +34,20 @@ def configuration_fingerprint(kind, source_hashes, identity):
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
 
 
-def find_duplicate(root, fingerprint):
+def find_duplicate(root, fingerprint, log=lambda message: None, *, legacy_fingerprint=None, primary_b0=None):
     for path in sorted(Path(root).glob("*/manifest.json")):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            if manifest.get("configuration_fingerprint") != fingerprint:
+            recorded = manifest.get("configuration_fingerprint")
+            if not recorded:
+                log("DWI duplicate check: older result has no configuration fingerprint; cannot establish exact equivalence.")
                 continue
+            if recorded != fingerprint:
+                if recorded != legacy_fingerprint or primary_b0 is None:
+                    continue
+                receipt = json.loads((path.parent/"correction"/"correction_manifest.json").read_text(encoding="utf-8"))
+                if receipt.get("primary_b0_index") != primary_b0:
+                    continue
             job = job_path(root,manifest["id"])
             if job != path.parent.resolve():
                 continue
@@ -48,7 +56,8 @@ def find_duplicate(root, fingerprint):
             else:
                 verify_job(job)
             return job.name
-        except (OSError,ValueError,KeyError,TypeError,RuntimeError):
+        except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+            log(f"DWI duplicate candidate could not be verified ({type(exc).__name__}); not reused.")
             continue
     return None
 
