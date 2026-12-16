@@ -91,7 +91,9 @@ export default function ElectrophysiologyDashboard({
   const [preprocessingPlans, setPreprocessingPlans] = useState({});
   const [submittedPreprocessing, setSubmittedPreprocessing] = useState("");
   const preprocessingKey = JSON.stringify([records.filter(r=>r.include).map(r=>r.edf_path), recordingPlans, preprocessingPlans, state.derivatives_dir]);
+  const [scrubbedPreprocessing, setScrubbedPreprocessing] = useState("");
   const preprocessingReady = submittedPreprocessing === preprocessingKey && state.process_stages?.preprocess === "complete";
+  const currentScrubReady = preprocessingMode !== "local" || (preprocessingReady && scrubbedPreprocessing === preprocessingKey);
 
   const [selectedSources, setSelectedSources] = useState([]);
 
@@ -335,6 +337,7 @@ export default function ElectrophysiologyDashboard({
       logs: next.logs ?? current.logs,
       status: next.status ?? current.status,
       process_running: Boolean(next.process_running),
+      process_stages: next.process_stages ?? current.process_stages,
     }));
 
       if (next.process_stages) {
@@ -651,7 +654,8 @@ export default function ElectrophysiologyDashboard({
       }
 
       if (operation === "scrub" && preprocessingMode === "local" && !preprocessingReady) { alert("Run preprocessing with the current settings first."); return; }
-      if (operation === "preprocess") setSubmittedPreprocessing(preprocessingKey);
+      if (operation === "preprocess") { setSubmittedPreprocessing(preprocessingKey); setScrubbedPreprocessing(""); }
+      if (operation === "scrub") setScrubbedPreprocessing("");
       setProcessRunning(true);
 
       setState(current => ({
@@ -689,6 +693,7 @@ export default function ElectrophysiologyDashboard({
 
       });
 
+      if (operation === "scrub" && preprocessingMode === "local" && result?.ok) setScrubbedPreprocessing(preprocessingKey);
       if (result?.status || result?.log) {
 
         setState(current => ({
@@ -730,6 +735,8 @@ export default function ElectrophysiologyDashboard({
     } catch (error) {
 
       setProcessRunning(false);
+      if (operation === "preprocess") setSubmittedPreprocessing("");
+      if (operation === "scrub") setScrubbedPreprocessing("");
 
       const message = String(error);
 
@@ -908,11 +915,11 @@ export default function ElectrophysiologyDashboard({
 
     2: Boolean(state.derivatives_dir && state.bids_output_dir),
 
-    3: processStages.scrub === "complete" || (includedCount > 0 && reviewPairs.length >= includedCount),
+    3: currentScrubReady && (processStages.scrub === "complete" || (preprocessingMode !== "local" && includedCount > 0 && reviewPairs.length >= includedCount)),
 
-    4: processStages.review === "complete",
+    4: currentScrubReady && processStages.review === "complete",
 
-    5: processStages.metadata_bids === "complete" || existingBidsOutputComplete,
+    5: currentScrubReady && (processStages.metadata_bids === "complete" || existingBidsOutputComplete),
 
   }), [
 
@@ -933,6 +940,8 @@ export default function ElectrophysiologyDashboard({
     processStages.metadata_bids,
 
     existingBidsOutputComplete,
+    currentScrubReady,
+    preprocessingMode,
 
   ]);
 
