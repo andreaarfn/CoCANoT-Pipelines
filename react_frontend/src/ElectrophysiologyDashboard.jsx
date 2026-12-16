@@ -633,7 +633,7 @@ export default function ElectrophysiologyDashboard({
 
     if (operation === "scrub" || operation === "preprocess") {
       if (operation === "scrub" && preprocessingMode !== "local" && records.some(record => record.include && recordingPlans[record.edf_path]?.trim)) {
-        alert("Select Preprocess on CoCANoT to apply the crop, or clear the crop.");
+        alert("Select Configure preprocessing to apply the crop, or clear the crop.");
         return;
       }
 
