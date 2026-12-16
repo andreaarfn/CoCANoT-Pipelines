@@ -72,16 +72,18 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
     <section className={`${styles.card} ${styles.recordingPreparation}`}>
       <div>
         <h2 className={styles.recordingHeading}><Activity size={19} /> Recording information and preview</h2>
-        <p className={styles.recordingIntro}>Inspect the selected EDF before processing. Source recordings remain unchanged.</p>
       </div>
+      <div className={styles.recordingSelectionGroup}>
       <label className={styles.recordingField}>Recording
         <select value={path || ""} onChange={e => setSelected(e.target.value)}>
           {[...new Map(records.map(r => [r.edf_path, r])).values()].map(r =>
             <option key={r.edf_path} value={r.edf_path}>{r.file_name} ({r.source_name})</option>)}
         </select>
       </label>
-      {busy && <p className={styles.recordingMessage} role="status">Reading EDF header…</p>}
+      {record && !record.include && <div className={styles.recordingNotice}><Info size={16}/> This recording is excluded from processing.</div>}
+      {busy && <div className={styles.recordingNotice} role="status">Reading EDF header…</div>}
       {error && <div className={styles.errorBox} role="alert">{error}</div>}
+      </div>
       {info?.path === path && <>
         <div className={styles.recordingSummary}>
           <div><span>Duration</span><strong>{duration.toFixed(2)} s</strong></div>
@@ -89,6 +91,7 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
           <div><span>Sampling frequencies</span><strong>{[...new Set(channels.map(c => c.sampling_frequency))].sort((a,b)=>a-b).join(", ")} Hz</strong></div>
           <div><span>File size</span><strong>{(info.size_bytes / 1e9).toFixed(2)} GB</strong></div>
         </div>
+        <div className={styles.recordingSelectionGroup}>
         <label className={styles.recordingField}>Recording type
           <select disabled={disabled} value={plan.kind || "unspecified"} onChange={e => update({ kind: e.target.value })}>
             <option value="unspecified">Not specified</option>
@@ -97,6 +100,7 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
           </select>
         </label>
         {plan.kind === "stimulated" && <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`} role="status"><AlertTriangle size={16}/> Stimulation artifacts may need removal before downsampling.</div>}
+        </div>
         <div className={styles.recordingSubsection}>
           <h3>EDF signal preview</h3>
           <div className={styles.recordingFieldGrid}>
@@ -137,19 +141,17 @@ export default function RecordingPreparation({ records, plans, onPlansChange, di
           </div>
         </div>
         <div className={styles.recordingSubsection}>
-          <h3>Temporal trimming</h3>
           <label className={`${styles.ephysExportToggle} ${styles.recordingTrimToggle}`}><input type="checkbox" disabled={disabled} checked={Boolean(plan.trim)} onChange={e => update({ trim:e.target.checked, start:trimStart, end:trimEnd })}/> <Scissors size={15}/> Trim recording</label>
-          {plan.trim ? <>
+          {plan.trim && <div className={styles.recordingTrimPanel}>
             <div className={styles.recordingFieldGrid}>
               <label className={styles.recordingField}>Retain from (seconds)<input disabled={disabled} type="number" min="0" step="any" value={trimStart} onChange={e => update({start:e.target.value})}/></label>
               <label className={styles.recordingField}>Retain until (seconds)<input disabled={disabled} type="number" min="0" max={duration} step="any" value={trimEnd} onChange={e => update({end:e.target.value})}/></label>
             </div>
-            {valid ? <p className={styles.recordingMessage} role="status">Retained duration: {(Number(trimEnd)-Number(trimStart)).toFixed(3)} s.</p> : <div className={styles.errorBox} role="alert">Choose a valid interval within the recording.</div>}
-            <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> The original file will not be affected. Only the selected time range will be kept once trimming is available. Trimming is not yet supported during processing.</div>
-          </> : <p className={styles.recordingMessage}>Keep the entire recording or select a time range to keep.</p>}
+            {valid ? <div className={styles.recordingRetainedDuration} role="status"><span>Retained duration</span><strong>{(Number(trimEnd)-Number(trimStart)).toFixed(3)} s</strong></div> : <div className={styles.errorBox} role="alert">Choose a valid interval within the recording.</div>}
+            <div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> The original file will not be affected. Trimming is not yet available during processing.</div>
+          </div>}
         </div>
       </>}
-      {record && !record.include && <div className={styles.recordingNotice}><Info size={16}/> This recording is currently excluded from processing.</div>}
     </section>
   );
 }
