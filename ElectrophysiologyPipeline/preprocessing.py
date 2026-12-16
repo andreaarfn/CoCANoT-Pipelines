@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 
-VERSION = 1
+VERSION = 2
 
 
 def digest(path):
@@ -80,8 +80,46 @@ def screen(path):
     return results
 
 
+def enforce_operations(reader, plan):
+    """Canonicalize explicit user choices; never apply hidden stale settings."""
+    enabled = plan.get("enabled")
+    supported = {"coreg", "anatomy", "quality", "channels", "rate", "notch", "downsample"}
+    if not isinstance(enabled, list) or any(not isinstance(x, str) or x not in supported for x in enabled):
+        raise ValueError("Select supported preprocessing operations explicitly.")
+    selected = set(enabled)
+    if "anatomy" in selected and "coreg" not in selected:
+        raise ValueError("Anatomical mapping requires coregistration.")
+    if "downsample" in selected and "rate" not in selected:
+        raise ValueError("Downsampling requires a target sampling frequency.")
+    if "downsample" in selected and plan.get("target") is None:
+        raise ValueError("Select a target sampling frequency.")
+    if "notch" in selected and plan.get("notch") is None:
+        raise ValueError("Enter a notch frequency.")
+    out = {
+        "enabled": sorted(selected),
+        "channels": plan.get("channels") if "channels" in selected else list(range(reader.signals_in_file)),
+        "target": plan.get("target") if "downsample" in selected else None,
+        "notch": plan.get("notch") if "notch" in selected else None,
+        "kind": plan.get("kind", "unspecified"),
+    }
+    if plan.get("crop") is True:
+        if "start" not in plan or "end" not in plan:
+            raise ValueError("Set the crop start and end times.")
+        out.update(crop=True, start=plan["start"], end=plan["end"])
+    if "coreg" in selected:
+        mapping = plan.get("coregistration")
+        if not isinstance(mapping, dict) or not mapping.get("channel"):
+            raise ValueError("Import a coregistration spreadsheet and map the channel column.")
+        out["coregistration"] = mapping
+    if "quality" in selected:
+        if not isinstance(plan.get("quality"), list) or {x.get("index") for x in plan["quality"] if isinstance(x, dict)} != set(range(reader.signals_in_file)):
+            raise ValueError("Run the channel quality check before preprocessing.")
+        out["quality"] = plan["quality"]
+    return out
+
+
 def normalize_plan(reader, plan):
-    import numpy as np
+    plan = enforce_operations(reader, plan)
     indices = plan.get("channels")
     if not isinstance(indices, list) or not indices or any(type(i) is not int or i < 0 or i >= reader.signals_in_file for i in indices):
         raise ValueError("Select at least one valid channel.")
