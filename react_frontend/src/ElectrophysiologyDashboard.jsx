@@ -37,6 +37,7 @@ import {
 
 import styles from "./ElectrophysiologyDashboard.module.css";
 import RecordingPreparation from "./RecordingPreparation";
+import EphysPreprocessing from "./EphysPreprocessing";
 
 const api = () => window.pywebview?.api ?? null;
 
@@ -86,6 +87,11 @@ export default function ElectrophysiologyDashboard({
 
   const [records, setRecords] = useState([]);
   const [recordingPlans, setRecordingPlans] = useState({});
+  const [preprocessingMode, setPreprocessingMode] = useState("skip");
+  const [preprocessingPlans, setPreprocessingPlans] = useState({});
+  const [submittedPreprocessing, setSubmittedPreprocessing] = useState("");
+  const preprocessingKey = JSON.stringify([records.filter(r=>r.include).map(r=>r.edf_path), recordingPlans, preprocessingPlans, state.derivatives_dir]);
+  const preprocessingReady = submittedPreprocessing === preprocessingKey && state.process_stages?.preprocess === "complete";
 
   const [selectedSources, setSelectedSources] = useState([]);
 
@@ -622,9 +628,9 @@ export default function ElectrophysiologyDashboard({
 
     }
 
-    if (operation === "scrub") {
-      if (records.some(record => record.include && recordingPlans[record.edf_path]?.trim)) {
-        alert("Temporal trimming is currently a preparation plan only. Clear the trim plan before scrubbing, or wait for the derived-recording processing stage to be implemented.");
+    if (operation === "scrub" || operation === "preprocess") {
+      if (operation === "scrub" && preprocessingMode !== "local" && records.some(record => record.include && recordingPlans[record.edf_path]?.trim)) {
+        alert("Select Preprocess on CoCANoT to apply the crop, or clear the crop.");
         return;
       }
 
@@ -644,13 +650,15 @@ export default function ElectrophysiologyDashboard({
 
       }
 
+      if (operation === "scrub" && preprocessingMode === "local" && !preprocessingReady) { alert("Run preprocessing with the current settings first."); return; }
+      if (operation === "preprocess") setSubmittedPreprocessing(preprocessingKey);
       setProcessRunning(true);
 
       setState(current => ({
 
         ...current,
 
-        status: "Starting EDF metadata scrubbing",
+        status: operation === "preprocess" ? "Starting EDF preprocessing" : "Starting EDF metadata scrubbing",
 
       }));
 
@@ -664,7 +672,14 @@ export default function ElectrophysiologyDashboard({
 
         operation,
 
-        records: records.map(record => ({ ...record, preparation: recordingPlans[record.edf_path] || {} })),
+        preprocessing_mode: preprocessingMode,
+        records: records.map(record => {
+          const preparation = recordingPlans[record.edf_path] || {};
+          const p = preprocessingPlans[record.edf_path] || {};
+          const preprocessing = { channels:p.channels, target:p.target??null, notch:p.notch??null, kind:preparation.kind||"unspecified" };
+          if (preparation.trim) { preprocessing.start=Number(preparation.start); preprocessing.end=Number(preparation.end); }
+          return { ...record, preparation, preprocessing };
+        }),
 
         derivatives_dir: state.derivatives_dir,
 
@@ -1385,6 +1400,7 @@ export default function ElectrophysiologyDashboard({
 
       >
 
+        <EphysPreprocessing mode={preprocessingMode} onMode={setPreprocessingMode} records={records} plans={preprocessingPlans} onPlans={setPreprocessingPlans} preparation={recordingPlans} busy={processRunning} stage={state.process_stages?.preprocess} ready={preprocessingReady} onRun={()=>run("preprocess")} />
         <div className={styles.processGridSingle}>
 
           <ProcessCard
@@ -1395,7 +1411,7 @@ export default function ElectrophysiologyDashboard({
 
             state={processStages.scrub === "running" ? "running" : workflowCompletion[3] ? "complete" : processStages.scrub}
 
-            disabled={processRunning || includedCount === 0 || !state.derivatives_dir || !state.bids_output_dir}
+            disabled={processRunning || (preprocessingMode === "local" && !preprocessingReady) || includedCount === 0 || !state.derivatives_dir || !state.bids_output_dir}
 
             onClick={() => run("scrub")}
 
