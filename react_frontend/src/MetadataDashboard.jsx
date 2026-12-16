@@ -4834,7 +4834,9 @@ function PatientRecordSection({
 
 
                 const videoIssues = tableName === "Video" ? (row.review_issues ?? []) : [];
-                const totalIssueCount = issueCount + videoIssues.length;
+                const totalIssueCount = tableName === "Video"
+                  ? Math.max(videoIssues.length, row.review_status === "Needs Review" ? 1 : 0)
+                  : issueCount;
                 const needsReview = totalIssueCount > 0 ||
                   (tableName === "Video" && row.review_status === "Needs Review");
 
@@ -5036,7 +5038,7 @@ function PatientRecordSection({
 
 
 
-                            title={[...rowAttention.map(item => item.message), ...videoIssues].join("\n")}
+                            title={(tableName === "Video" ? videoIssues : rowAttention.map(item => item.message)).join("\n")}
 
 
 

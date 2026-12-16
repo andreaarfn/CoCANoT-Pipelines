@@ -898,6 +898,37 @@ export async function loadNeedsAttention() {
       continue;
     }
 
+    // Video exports already carry the backend's complete validation and
+    // file/sidecar integrity checks. Reuse them instead of validating twice.
+    if (summary?.unavailable_sections?.includes("Video")) {
+      items.push({
+        attention_id: `video-load-error:${patientId}`,
+        patient_id: patientId,
+        table_name: "Video",
+        category: "video_review",
+        status: "needs_review",
+        message: "Video records could not be checked. Refresh to retry.",
+      });
+    }
+    for (const record of getSummaryRecords(summary, ["video", "Video"])) {
+      const issues = Array.isArray(record.review_issues)
+        ? record.review_issues.filter(Boolean).map(String)
+        : [];
+      if (!issues.length && record.review_status !== "Needs Review") continue;
+      const id = recordId(record);
+      const label = normalizeString(record.metadata?.["Video ID"]) || id || "Unknown";
+      items.push({
+        attention_id: `video-review:${patientId}:${id || label}`,
+        patient_id: patientId,
+        record_id: id,
+        table_name: "Video",
+        category: "video_review",
+        status: "needs_review",
+        review_issues: issues,
+        message: `Video ${label}: ${issues.length ? issues.join("; ") : "Review required."}`,
+      });
+    }
+
     for (
       const table
       of TABLES
