@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 
 import styles from "./ElectrophysiologyDashboard.module.css";
+import RecordingPreparation from "./RecordingPreparation";
 
 const api = () => window.pywebview?.api ?? null;
 
@@ -84,6 +85,7 @@ export default function ElectrophysiologyDashboard({
   });
 
   const [records, setRecords] = useState([]);
+  const [recordingPlans, setRecordingPlans] = useState({});
 
   const [selectedSources, setSelectedSources] = useState([]);
 
@@ -621,6 +623,10 @@ export default function ElectrophysiologyDashboard({
     }
 
     if (operation === "scrub") {
+      if (records.some(record => record.include && recordingPlans[record.edf_path]?.trim)) {
+        alert("Temporal trimming is currently a preparation plan only. Clear the trim plan before scrubbing, or wait for the derived-recording processing stage to be implemented.");
+        return;
+      }
 
       if (!records.some(record => record.include)) {
 
@@ -658,7 +664,7 @@ export default function ElectrophysiologyDashboard({
 
         operation,
 
-        records,
+        records: records.map(record => ({ ...record, preparation: recordingPlans[record.edf_path] || {} })),
 
         derivatives_dir: state.derivatives_dir,
 
@@ -1251,6 +1257,7 @@ export default function ElectrophysiologyDashboard({
         </div>
 
         {includedCount > 0 && <EphysStorageEstimate records={records} />}
+        {records.length > 0 && <RecordingPreparation records={records} plans={recordingPlans} onPlansChange={setRecordingPlans} disabled={processRunning} />}
 
         <div className={styles.sectionFooter}>
 
