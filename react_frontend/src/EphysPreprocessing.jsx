@@ -3,6 +3,7 @@ import { AlertTriangle, Upload, Activity } from "lucide-react";
 import styles from "./ElectrophysiologyDashboard.module.css";
 
 const api = () => window.pywebview?.api;
+const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["rate","Select target sampling frequency"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"],["stim","Stimulation artifact removal"],["ecg","ECG artifact removal"]];
 const fields = ["channel","region","x","y","z","space"];
 const key = x => String(x ?? "").trim().toLowerCase();
 export default function EphysPreprocessing({ mode, onMode, records, plans, onPlans, preparation, busy, stage, onRun, ready }) {
@@ -28,7 +29,15 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
     return ()=>{live=false;};
   },[mode,path]);
   function update(patch) { onPlans(old=>({...old,[path]:{...old[path],...patch}})); }
-  const table = plan.table;
+  const enabled = plan.enabled || [];
+  const has = id => enabled.includes(id);
+  function toggleOperation(id) {
+    let next = has(id) ? enabled.filter(v=>v!==id) : [...enabled,id];
+    if (!next.includes("coreg")) next=next.filter(v=>v!=="anatomy");
+    if (!next.includes("rate")) next=next.filter(v=>v!=="downsample");
+    update({enabled:next});
+  }
+  const table = has("coreg") ? plan.table : null;
   const mapping = plan.mapping || {};
   const channels = info?.path===path ? info.channels : [];
   const mapped = new Map(), duplicate = new Set();
@@ -42,12 +51,12 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
   const labelCounts = new Map();
   channels.forEach(c=>labelCounts.set(key(c.label),(labelCounts.get(key(c.label))||0)+1));
   const rowFor = c => duplicate.has(key(c.label)) || labelCounts.get(key(c.label))!==1 ? null : mapped.get(key(c.label));
-  const regionFor = c => String(rowFor(c)?.[mapping.region] ?? "").trim();
+  const regionFor = c => has("anatomy") && c ? String(rowFor(c)?.[mapping.region] ?? "").trim() : "";
   const regions = [...new Set(channels.map(regionFor).filter(Boolean))].sort();
-  const chosen = plan.channels || [];
+  const chosen = has("channels") ? (plan.channels || []) : channels.map(c=>c.index);
   const rates = channels.filter(c=>chosen.includes(c.index)).map(c=>c.sampling_frequency);
   const targets = [50,100,125,128,200,250,256,400,500,512,1000,1024,2000].filter(t=>rates.length&&rates.every(r=>r%t===0)&&rates.some(r=>r>t));
-  const issueMap = new Map((plan.quality||[]).map(q=>[q.index,q.issues]));
+  const issueMap = new Map((has("quality") ? plan.quality||[] : []).map(q=>[q.index,q.issues]));
   const missing = table ? channels.filter(c=>!rowFor(c)).length : 0;
   const unmatched = [...mapped.keys()].filter(k=>!labels.has(k)).length;
   const coordinates = channels.map(c=>{
@@ -81,32 +90,39 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
       {error&&<div className={styles.errorBox} role="alert">{error}</div>}
       {info?.path===path&&<>
         <div className={styles.recordingSubsection}>
+          <h3>Select preprocessing operations</h3>
+          <div className={styles.recordingFieldGrid}>
+            {operations.map(([id,label])=><label key={id} className={styles.ephysExportToggle}><input type="checkbox" checked={has(id)} disabled={busy||["stim","ecg"].includes(id)||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> {label}{["stim","ecg"].includes(id)?" (Not available)":""}</label>)}
+          </div>
+        </div>
+        {has("coreg") && <div className={styles.recordingSubsection}>
           <div className={styles.recordingNav}><h3>Coregistration (optional)</h3><button type="button" className={styles.secondary} disabled={busy||loading} onClick={importTable}><Upload size={15}/> Import spreadsheet</button>{table&&<button type="button" className={styles.secondary} disabled={busy} onClick={()=>update({table:null,mapping:{}})}>Remove</button>}</div>
           {table&&<>
             <div className={styles.recordingFieldGrid}>{fields.map(f=><label key={f} className={styles.recordingField}>{({channel:"Channel identifier",region:"Brain region",space:"Coordinate space"})[f]||f.toUpperCase()}<select disabled={busy} value={mapping[f]||""} onChange={e=>update({mapping:{...mapping,[f]:e.target.value}})}><option value="">Not mapped</option>{table.headers.map(h=><option key={h}>{h}</option>)}</select></label>)}</div>
             <div className={styles.recordingNotice}>{missing} unmapped channels · {duplicate.size} duplicate spreadsheet identifiers · {unmatched} unmatched identifiers</div>
-            {oneSpace? <div className={styles.recordingPlot}><svg viewBox="0 0 360 220" role="img" aria-label="Electrode coordinate XY projection">
+            {has("anatomy")&&oneSpace? <div className={styles.recordingPlot}><svg viewBox="0 0 360 220" role="img" aria-label="Electrode coordinate XY projection">
               <text x="12" y="15" fontSize="11" fill="currentColor">XY projection · {coordinates[0].space}</text>
-              {coordinates.map(c=>{const [a,b]=extent(0),[d,e]=extent(1);return <circle key={c.index} cx={30+300*(c.xyz[0]-a)/(b-a||1)} cy={190-155*(c.xyz[1]-d)/(e-d||1)} r="5" fill={chosen.includes(c.index)?"#287aa9":"#94a3b8"} stroke="white" role="button" tabIndex={busy?-1:0} aria-label={c.label} onClick={()=>!busy&&toggle(c.index)} onKeyDown={ev=>{if(!busy&&["Enter"," "].includes(ev.key)){ev.preventDefault();toggle(c.index);}}}><title>{c.label}</title></circle>;})}
+              {coordinates.map(c=>{const [a,b]=extent(0),[d,e]=extent(1);return <circle key={c.index} cx={30+300*(c.xyz[0]-a)/(b-a||1)} cy={190-155*(c.xyz[1]-d)/(e-d||1)} r="5" fill={chosen.includes(c.index)?"#287aa9":"#94a3b8"} stroke="white" role="button" tabIndex={busy||!has("channels")?-1:0} aria-label={c.label} onClick={()=>!busy&&has("channels")&&toggle(c.index)} onKeyDown={ev=>{if(!busy&&has("channels")&&["Enter"," "].includes(ev.key)){ev.preventDefault();toggle(c.index);}}}><title>{c.label}</title></circle>;})}
             </svg></div>:null}
           </>}
-        </div>
-        <div className={styles.recordingSubsection}>
-          <div className={styles.recordingNav}><h3>Channel selection</h3><button type="button" className={styles.secondary} disabled={busy||loading} onClick={screen}>Check signal quality</button><button type="button" className={styles.secondary} disabled={busy} onClick={()=>update({channels:channels.map(c=>c.index),target:null})}>Select all</button><button type="button" className={styles.secondary} disabled={busy} onClick={()=>update({channels:[],target:null})}>Clear all</button></div>
-          {regions.length>0&&<div className={styles.recordingNav}><label className={styles.recordingField}>Brain region<select value={region} onChange={e=>setRegion(e.target.value)}><option value="">Select region</option>{regions.map(r=><option key={r}>{r}</option>)}</select></label><button className={styles.secondary} type="button" disabled={busy||!region} onClick={()=>update({channels:[...new Set([...chosen,...channels.filter(c=>regionFor(c)===region).map(c=>c.index)])],target:null})}>Include region</button><button className={styles.secondary} type="button" disabled={busy||!region} onClick={()=>update({channels:chosen.filter(i=>regionFor(channels.find(c=>c.index===i))!==region),target:null})}>Exclude region</button></div>}
-          <div style={{maxHeight:320,overflow:"auto"}}><table className={styles.table}><thead><tr><th>Include</th><th>Channel</th><th>Brain region</th><th>Hz</th><th>Quality</th></tr></thead><tbody>{channels.map(c=><tr key={c.index}><td><input type="checkbox" disabled={busy} checked={chosen.includes(c.index)} onChange={()=>toggle(c.index)}/></td><td>{c.label}</td><td>{regionFor(c)||"—"}</td><td>{c.sampling_frequency}</td><td>{issueMap.has(c.index)?issueMap.get(c.index).join(", ")||"No sampled concerns":"Not checked"}</td></tr>)}</tbody></table></div>
-        </div>
-        <div className={styles.recordingSubsection}>
+        </div>}
+        {(has("channels")||has("quality")||has("anatomy")) && <div className={styles.recordingSubsection}>
+          <div className={styles.recordingNav}><h3>Channel selection</h3><button type="button" className={styles.secondary} disabled={busy||loading||!has("quality")} onClick={screen}>Check signal quality</button><button type="button" className={styles.secondary} disabled={busy||!has("channels")} onClick={()=>update({channels:channels.map(c=>c.index),target:null})}>Select all</button><button type="button" className={styles.secondary} disabled={busy} onClick={()=>update({channels:[],target:null})}>Clear all</button></div>
+          {regions.length>0&&<div className={styles.recordingNav}><label className={styles.recordingField}>Brain region<select value={region} onChange={e=>setRegion(e.target.value)}><option value="">Select region</option>{regions.map(r=><option key={r}>{r}</option>)}</select></label><button className={styles.secondary} type="button" disabled={busy||!region||!has("channels")} onClick={()=>update({channels:[...new Set([...chosen,...channels.filter(c=>regionFor(c)===region).map(c=>c.index)])],target:null})}>Include region</button><button className={styles.secondary} type="button" disabled={busy||!region} onClick={()=>update({channels:chosen.filter(i=>regionFor(channels.find(c=>c.index===i))!==region),target:null})}>Exclude region</button></div>}
+          <div style={{maxHeight:320,overflow:"auto"}}><table className={styles.table}><thead><tr><th>Include</th><th>Channel</th><th>Brain region</th><th>Hz</th><th>Quality</th></tr></thead><tbody>{channels.map(c=><tr key={c.index}><td><input type="checkbox" disabled={busy||!has("channels")} checked={chosen.includes(c.index)} onChange={()=>toggle(c.index)}/></td><td>{c.label}</td><td>{regionFor(c)||"—"}</td><td>{c.sampling_frequency}</td><td>{issueMap.has(c.index)?issueMap.get(c.index).join(", ")||"No sampled concerns":"Not checked"}</td></tr>)}</tbody></table></div>
+        </div>}
+        {(has("rate")||has("notch")||sourcePlan.trim) && <div className={styles.recordingSubsection}>
           <h3>Signal processing</h3>
           <div className={styles.recordingFieldGrid}>
-            <label className={styles.recordingField}>Target sampling frequency<select disabled={busy||sourcePlan.kind!=="resting"} value={plan.target??""} onChange={e=>update({target:e.target.value?Number(e.target.value):null})}><option value="">Keep original</option>{targets.map(t=><option key={t} value={t}>{t} Hz</option>)}</select></label>
-            <label className={styles.recordingField}>Notch frequency (Hz)<input type="number" disabled={busy} min="2" placeholder="Off" value={plan.notch??""} onChange={e=>update({notch:e.target.value===""?null:Number(e.target.value)})}/></label>
+            {has("rate")&&<label className={styles.recordingField}>Target sampling frequency<select disabled={busy||sourcePlan.kind!=="resting"} value={plan.target??""} onChange={e=>update({target:e.target.value?Number(e.target.value):null})}><option value="">Keep original</option>{targets.map(t=><option key={t} value={t}>{t} Hz</option>)}</select></label>}
+            {has("notch")&&<label className={styles.recordingField}>Notch frequency (Hz)<input type="number" disabled={busy} min="2" placeholder="Off" value={plan.notch??""} onChange={e=>update({notch:e.target.value===""?null:Number(e.target.value)})}/></label>}
           </div>
-          {sourcePlan.kind!=="resting"&&<div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Downsampling requires a confirmed resting-state recording in Step 1.</div>}
+          {has("rate")&&sourcePlan.kind!=="resting"&&<div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Downsampling requires a confirmed resting-state recording in Step 1.</div>}
           {sourcePlan.trim&&<div className={styles.recordingNotice}>Crop: {sourcePlan.start}–{sourcePlan.end} s (whole-second boundaries required).</div>}
-        </div>
+        </div>}
+        <div className={styles.recordingSubsection}><h3>Processing summary</h3><div className={styles.recordingSummary}><div><span>Channels retained</span><strong>{chosen.length} / {channels.length}</strong></div><div><span>Sampling frequency</span><strong>{has("downsample")&&plan.target?plan.target+" Hz":"Original"}</strong></div><div><span>Notch filter</span><strong>{has("notch")&&plan.notch?plan.notch+" Hz":"Off"}</strong></div><div><span>Crop</span><strong>{sourcePlan.trim?sourcePlan.start+" – "+sourcePlan.end+" s":"Full recording"}</strong></div></div></div>
       </>}
-      <div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||loading||!included.length||included.some(r=>!plans[r.edf_path]?.channels?.length)} onClick={onRun}>Run preprocessing</button>{stage==="running"?"Processing…":ready?"Preprocessing complete":stage==="failed"?"Preprocessing failed":null}</div>
+      <div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||loading||!included.length||included.some(r=>!plans[r.edf_path]?.channels?.length || (plans[r.edf_path]?.enabled||[]).includes("downsample")&&!plans[r.edf_path]?.target || (plans[r.edf_path]?.enabled||[]).includes("notch")&&!plans[r.edf_path]?.notch)} onClick={onRun}>Run preprocessing</button>{stage==="running"?"Processing…":ready?"Preprocessing complete":stage==="failed"?"Preprocessing failed":null}</div>
     </>}
   </section>;
 }
