@@ -1974,6 +1974,17 @@ class CoCANoTAPI:
                         return True
                 return False
 
+            # A local preprocessing run stages verified derived EDFs, not the original bytes.
+            # Only use the active selection manifest when it identifies a preprocessing run.
+            if manifest.is_file() and payload.get("preprocessing_sources"):
+                originals = {str(p) for p in selected}
+                mapped = payload["preprocessing_sources"]
+                if set(mapped) == originals and all(
+                    Path(value).is_file() and complete(Path(value))
+                    for value in mapped.values()
+                ):
+                    self.ephys_stage_state["scrub"] = "complete"
+                    return
             self.ephys_stage_state["scrub"] = (
                 "complete" if all(complete(source) for source in selected)
                 else "not_started"
@@ -2249,7 +2260,7 @@ class CoCANoTAPI:
                     saved = json.loads(manifest.read_text())
                     if saved.get("signature") != signature(job["source"], job["plan"]) or saved.get("output_sha256") != digest(output):
                         raise ValueError("Preprocessing output no longer matches the source and settings.")
-                    verified.append({"include": True, "edf_path": str(output)})
+                    verified.append({"include": True, "edf_path": str(output), "preprocessing_source": job["source"]})
                 records = verified
             return self._ephys_scrub(
                 records=records,
@@ -2417,6 +2428,7 @@ class CoCANoTAPI:
             raise ValueError("None of the included EDF source files could be found.")
 
         selection_log = {
+            "preprocessing_sources": {str(row["preprocessing_source"]): str(row["edf_path"]) for row in included if row.get("preprocessing_source")},
             "source_folders": list(self.ephys_sources),
             "selected_files": selected_files,
             "staged_files": staged_files,
