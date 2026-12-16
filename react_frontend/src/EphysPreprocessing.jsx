@@ -6,7 +6,7 @@ const api = () => window.pywebview?.api;
 const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"]];
 const fields = ["channel","region","x","y","z","space"];
 const key = x => String(x ?? "").trim().toLowerCase();
-export default function EphysPreprocessing({ mode, onMode, records, plans, onPlans, preparation, busy, stage, onRun, ready }) {
+export default function EphysPreprocessing({ mode, onMode, records, plans, onPlans, preparation, busy, stage, onRun, ready, configureOnly=false, executeOnly=false, onEdit }) {
   const [selected, setSelected] = useState("");
   const included = [...new Map(records.filter(r => r.include).map(r=>[r.edf_path,r])).values()];
   const path = included.some(r=>r.edf_path===selected) ? selected : included[0]?.edf_path;
@@ -19,7 +19,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
   useEffect(() => {
     let live = true;
     setInfo(null); setError(""); setRegion("");
-    if (mode !== "local" || !path) { setLoading(false); return; }
+    if (executeOnly || mode !== "local" || !path) { setLoading(false); return; }
     setLoading(true);
     api().ephys_inspect_source(path).then(result => {
       if (!live) return;
@@ -27,7 +27,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
       onPlans(old => old[path] ? old : {...old,[path]:{channels:result.channels.map(c=>c.index),target:null,notch:null}});
     }).catch(e=>{if(live)setError(String(e));}).finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
-  },[mode,path]);
+  },[mode,path,executeOnly]);
   function update(patch) { onPlans(old=>({...old,[path]:{...old[path],...patch}})); }
   const enabled = plan.enabled || [];
   const has = id => enabled.includes(id);
@@ -92,6 +92,16 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
     return null;
   }).filter(Boolean);
   const anyOperation=included.some(r=>(plans[r.edf_path]?.enabled||[]).some(id=>id!=="rate")||preparation[r.edf_path]?.trim);
+  if (executeOnly) return <section className={`${styles.card} ${styles.recordingPreparation}`}>
+    <div className={styles.recordingNav}><h2 className={styles.recordingHeading}><Activity size={19}/> Optional preprocessing</h2><button type="button" className={styles.secondary} disabled={busy} onClick={onEdit}>Edit settings</button></div>
+    <div style={{overflowX:"auto"}}><table className={styles.table}><thead><tr><th>Recording</th><th>Operations</th><th>Sampling frequency</th><th>Line noise filter</th><th>Crop</th></tr></thead><tbody>{included.map(r=>{
+      const p=plans[r.edf_path]||{}, e=p.enabled||[], prep=preparation[r.edf_path]||{};
+      return <tr key={r.edf_path}><td>{r.file_name}</td><td>{operations.filter(([id])=>e.includes(id)).map(([,label])=>label).join(", ")||"None"}</td><td>{e.includes("downsample")?(p.target?p.target+" Hz":"Not set"):"Original"}</td><td>{e.includes("notch")?(p.notch?p.notch+" Hz":"Not set"):"Off"}</td><td>{prep.trim?prep.start+" – "+prep.end+" s":"Full recording"}</td></tr>;
+    })}</tbody></table></div>
+    {problems.length>0&&<div className={styles.recordingNotice} role="status">{problems.map((p,i)=><div key={i}>{p.record}: {p.issue}</div>)}</div>}
+    {!anyOperation&&<div className={styles.recordingNotice}>Select preprocessing operations in Step 2 or skip preprocessing.</div>}
+    <div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||!included.length||!anyOperation||problems.length>0} onClick={onRun}>Run preprocessing</button>{stage==="running"||ready||stage==="failed"?<span className={styles.recordingNotice} role="status">{stage==="running"?"Processing…":ready?"Preprocessing complete":"Preprocessing failed"}</span>:null}</div>
+  </section>;
   return <section className={`${styles.card} ${styles.recordingPreparation}`}>
     <h2 className={styles.recordingHeading}><Activity size={19}/> Optional preprocessing</h2>
     <div className={styles.ephysPreviewModeControls} role="group" aria-label="Preprocessing option">
@@ -136,7 +146,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
         <div className={styles.recordingSubsection}><h3>Processing summary</h3>{has("downsample")&&<div className={styles.recordingNotice}>Anti-aliasing filter applied before downsampling.</div>}<div className={styles.recordingSummary}><div><span>Channels retained</span><strong>{chosen.length} / {channels.length}</strong></div><div><span>Sampling frequency</span><strong>{has("downsample")?(plan.target?plan.target+" Hz":"Select frequency"):"Original"}</strong></div><div><span>Notch filter</span><strong>{has("notch")&&plan.notch?plan.notch+" Hz":"Off"}</strong></div><div><span>Crop</span><strong>{sourcePlan.trim?sourcePlan.start+" – "+sourcePlan.end+" s":"Full recording"}</strong></div></div></div>
       </>}
       {problems.length>0&&<div className={styles.recordingNotice} role="status">{problems.map((p,i)=><div key={i}>{p.record}: {p.issue}</div>)}</div>}
-      <div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||loading||!included.length||!anyOperation||problems.length>0} onClick={onRun}>Run preprocessing</button>{stage==="running"||ready||stage==="failed"?<span className={styles.recordingNotice} role="status">{stage==="running"?"Processing…":ready?"Preprocessing complete":"Preprocessing failed"}</span>:null}</div>
+      {!configureOnly&&<div className={styles.recordingNav}><button type="button" className={styles.primary} disabled={busy||loading||!included.length||!anyOperation||problems.length>0} onClick={onRun}>Run preprocessing</button>{stage==="running"||ready||stage==="failed"?<span className={styles.recordingNotice} role="status">{stage==="running"?"Processing…":ready?"Preprocessing complete" :"Preprocessing failed"}</span>:null}</div>}
     </>}
   </section>;
 }
