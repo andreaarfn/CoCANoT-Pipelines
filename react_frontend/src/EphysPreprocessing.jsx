@@ -105,7 +105,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
   return <section className={`${styles.card} ${styles.recordingPreparation}`}>
     <h2 className={styles.recordingHeading}><Activity size={19}/> Optional preprocessing</h2>
     <div className={styles.ephysPreviewModeControls} role="group" aria-label="Preprocessing option">
-      {[["skip","Skip preprocessing"],["local","Preprocess on CoCANoT"]].map(([v,label])=><button key={v} type="button" disabled={busy} aria-pressed={mode===v} className={mode===v?styles.ephysPreviewModeActive:""} onClick={()=>onMode(v)}>{label}</button>)}
+      {[["skip","Skip preprocessing"],["local","Configure preprocessing"]].map(([v,label])=><button key={v} type="button" disabled={busy} aria-pressed={mode===v} className={mode===v?styles.ephysPreviewModeActive:""} onClick={()=>onMode(v)}>{label}</button>)}
     </div>
     {mode==="local" && <>
       <label className={styles.recordingField}>Recording<select disabled={busy||loading} value={path||""} onChange={e=>setSelected(e.target.value)}>{included.map(r=><option key={r.edf_path} value={r.edf_path}>{r.file_name}</option>)}</select></label>
