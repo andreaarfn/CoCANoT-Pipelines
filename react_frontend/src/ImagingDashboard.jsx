@@ -606,13 +606,13 @@ export default function ImagingDashboard({
       return;
     }
     if (!dicomSources.length && !niftiSources.length) {
-      setOpenSection(1);
-      setStatus("Select imaging files in Step 1 before processing.");
+      setOpenSection(2);
+      setStatus("Select imaging files in Step 2 before processing.");
       return;
     }
     if (!derivativesDir.trim() || !bidsOutputDir.trim()) {
-      setOpenSection(2);
-      setStatus("Select output folders in Step 2 before processing.");
+      setOpenSection(1);
+      setStatus("Select output folders in Step 1 before processing.");
       return;
     }
     commandPendingRef.current = true;
@@ -775,8 +775,8 @@ export default function ImagingDashboard({
   const gb = bytes => (Number(bytes || 0) / 1e9).toFixed(2);
 
   const workflowCompletion = useMemo(() => ({
-    1: selectedStudyCount > 0 && !selectionBlocked,
-    2: Boolean(derivativesDir.trim() && bidsOutputDir.trim()),
+    1: Boolean(derivativesDir.trim() && bidsOutputDir.trim()),
+    2: selectedStudyCount > 0 && !selectionBlocked,
     3: ["prepare", "scrub", "deface"].every(key => processStages[key] === "complete"),
     4: processStages.review === "complete",
     5: processStages.metadata_bids === "complete",
@@ -914,10 +914,60 @@ export default function ImagingDashboard({
       <WorkflowSection
         number={1}
         complete={workflowCompletion[1]}
-        title="Select imaging data"
+        title="Set output folders"
 
         open={openSection === 1}
         onToggle={() => setOpenSection(1)}
+      >
+        <div className={styles.outputCardGrid}>
+          <FolderField
+            label="Derivatives folder (intermediate files)"
+            value={derivativesDir}
+            onChange={value => {
+              outputSettingsDirtyRef.current = true;
+              setDerivativesDir(value);
+            }}
+            onBrowse={() => browseOutput("derivatives")}
+            disabled={busy}
+          />
+
+
+
+          <FolderField
+            label="Final BIDS output folder"
+            value={bidsOutputDir}
+            onChange={value => {
+              outputSettingsDirtyRef.current = true;
+              setBidsOutputDir(value);
+            }}
+            onBrowse={() => browseOutput("bids")}
+            disabled={busy}
+          />
+
+
+        </div>
+
+        <ImagingResourcePanel resources={resources} disksOnly derivativesDir={derivativesDir} bidsOutputDir={bidsOutputDir} />
+        <div className={styles.sectionActions}>
+          <div />
+
+          <button
+            className={styles.ctaButton}
+            disabled={busy || selecting || !derivativesDir.trim() || !bidsOutputDir.trim()}
+            onClick={() => setOpenSection(2)}
+          >
+            Continue to Select Imaging Data <ArrowRight size={16} />
+          </button>
+        </div>
+      </WorkflowSection>
+
+      <WorkflowSection
+        number={2}
+        complete={workflowCompletion[2]}
+        title="Select imaging data"
+
+        open={openSection === 2}
+        onToggle={() => setOpenSection(2)}
       >
         <div className={styles.uploadGrid}>
           <UploadCard
@@ -978,69 +1028,13 @@ export default function ImagingDashboard({
         {!selecting && !selectionUsage?.error && (dicomSources.length > 0 || niftiSources.length > 0) &&
           <StorageEstimatePanel result={storageEstimate?.key === estimateKey ? storageEstimate : null} />}
         <div className={styles.sectionActions}>
-          <div />
+          <button className={styles.secondaryButton} disabled={busy || selecting} onClick={()=>setOpenSection(1)}>Back to Output Folders</button>
           <button
             className={styles.ctaButton}
-            disabled={busy || selecting || selectionBlocked || selectedStudyCount === 0}
-            onClick={() => setOpenSection(2)}
+            disabled={busy || selecting || selectionBlocked || selectedStudyCount === 0 || !derivativesDir.trim() || !bidsOutputDir.trim()}
+            onClick={async () => { if (await saveSettings(false)) setOpenSection(3); }}
           >
-            Continue to Output Folders <ArrowRight size={16} />
-          </button>
-        </div>
-      </WorkflowSection>
-
-      <WorkflowSection
-        number={2}
-        complete={workflowCompletion[2]}
-        title="Set output folders"
-
-        open={openSection === 2}
-        onToggle={() => setOpenSection(2)}
-      >
-        <div className={styles.outputCardGrid}>
-          <FolderField
-            label="Derivatives folder (intermediate files)"
-            value={derivativesDir}
-            onChange={value => {
-              outputSettingsDirtyRef.current = true;
-              setDerivativesDir(value);
-            }}
-            onBrowse={() => browseOutput("derivatives")}
-            disabled={busy}
-          />
-
-
-
-          <FolderField
-            label="Final BIDS output folder"
-            value={bidsOutputDir}
-            onChange={value => {
-              outputSettingsDirtyRef.current = true;
-              setBidsOutputDir(value);
-            }}
-            onBrowse={() => browseOutput("bids")}
-            disabled={busy}
-          />
-
-
-        </div>
-
-        <ImagingResourcePanel resources={resources} disksOnly derivativesDir={derivativesDir} bidsOutputDir={bidsOutputDir} />
-        <div className={styles.sectionActions}>
-          <button
-            className={styles.secondaryButton}
-            disabled={busy}
-            onClick={() => saveSettings(true)}
-          >
-            Save Folder Settings
-          </button>
-
-          <button
-            className={styles.ctaButton}
-            disabled={!derivativesDir || !bidsOutputDir}
-            onClick={() => setOpenSection(3)}
-          >
-            Continue to Process & Review <ArrowRight size={16} />
+            Continue to Process <ArrowRight size={16} />
           </button>
         </div>
       </WorkflowSection>
@@ -1244,8 +1238,8 @@ export default function ImagingDashboard({
 
 function WorkflowStepper({ current, completed = {} }) {
   const steps = [
-    ["Select Data", 1],
-    ["Set Output Folders", 2],
+    ["Set Output Folders", 1],
+    ["Select Data", 2],
     ["Process", 3],
     ["Review", 4],
     ["Metadata & BIDS", 5],
