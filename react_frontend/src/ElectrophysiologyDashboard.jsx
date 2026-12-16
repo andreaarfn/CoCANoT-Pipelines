@@ -396,7 +396,7 @@ export default function ElectrophysiologyDashboard({
 
     if (next) {
 
-      setState(next);
+      setState(current => ({...next, derivatives_dir: outputSettingsDirtyRef.current ? current.derivatives_dir : next.derivatives_dir, bids_output_dir: outputSettingsDirtyRef.current ? current.bids_output_dir : next.bids_output_dir}));
 
       setRecords(next.records ?? []);
 
@@ -412,7 +412,7 @@ export default function ElectrophysiologyDashboard({
 
     if (next) {
 
-      setState(next);
+      setState(current => ({...next, derivatives_dir: outputSettingsDirtyRef.current ? current.derivatives_dir : next.derivatives_dir, bids_output_dir: outputSettingsDirtyRef.current ? current.bids_output_dir : next.bids_output_dir}));
 
       setRecords(next.records ?? []);
 
@@ -883,9 +883,9 @@ export default function ElectrophysiologyDashboard({
 
   const workflowCompletion = useMemo(() => ({
 
-    1: records.length > 0,
+    1: Boolean(state.derivatives_dir.trim() && state.bids_output_dir.trim()),
 
-    2: Boolean(state.derivatives_dir && state.bids_output_dir),
+    2: includedCount > 0,
 
     3: processStages.scrub === "complete" || (includedCount > 0 && reviewPairs.length >= includedCount),
 
@@ -1094,11 +1094,93 @@ export default function ElectrophysiologyDashboard({
 
         complete={workflowCompletion[1]}
 
-        title="Select recordings"
+        title="Set output folders"
 
         open={openSection === 1}
 
         onOpen={() => setOpenSection(1)}
+
+      >
+
+        <div className={styles.folderStack}>
+
+          <FolderField
+
+            label="Derivatives folder (intermediate files)"
+
+            value={state.derivatives_dir}
+
+            onChange={value => {
+            outputSettingsDirtyRef.current = true;
+            setState(current => ({
+              ...current,
+              derivatives_dir: value,
+            }));
+          }}
+
+            onBrowse={() => browseOutput("derivatives_dir")}
+
+          />
+
+          
+
+          <FolderField
+
+            label="Final BIDS output folder"
+
+            value={state.bids_output_dir}
+
+            onChange={value => {
+            outputSettingsDirtyRef.current = true;
+            setState(current => ({
+              ...current,
+              bids_output_dir: value,
+            }));
+          }}
+
+            onBrowse={() => browseOutput("bids_output_dir")}
+
+          />
+
+          
+
+        </div>
+
+        <div className={styles.sectionFooter}>
+
+          <div />
+
+          <button
+
+            className={styles.primary}
+
+            disabled={!state.derivatives_dir || !state.bids_output_dir}
+
+            onClick={() => setOpenSection(2)}
+
+          >
+
+            Continue to Select Recordings
+
+            <ArrowRight size={16} />
+
+          </button>
+
+        </div>
+
+      </WorkflowSection>
+
+      <WorkflowSection
+
+        number={2}
+
+        complete={workflowCompletion[2]}
+
+        title="Select recordings"
+
+        open={openSection === 2}
+
+        onOpen={() => setOpenSection(2)}
 
       >
 
@@ -1254,103 +1336,15 @@ export default function ElectrophysiologyDashboard({
 
         <div className={styles.sectionFooter}>
 
-          <div />
+<button type="button" className={styles.secondary} disabled={processRunning} onClick={()=>setOpenSection(1)}>Back to Output Folders</button>
 
           <button
 
             className={styles.primary}
 
-            disabled={!records.length}
+            disabled={processRunning || includedCount===0 || !state.derivatives_dir.trim() || !state.bids_output_dir.trim()}
 
-            onClick={() => setOpenSection(2)}
-
-          >
-
-            Continue to Output Folders
-
-            <ArrowRight size={16} />
-
-          </button>
-
-        </div>
-
-      </WorkflowSection>
-
-      <WorkflowSection
-
-        number={2}
-
-        complete={workflowCompletion[2]}
-
-        title="Set output folders"
-
-        open={openSection === 2}
-
-        onOpen={() => setOpenSection(2)}
-
-      >
-
-        <div className={styles.folderStack}>
-
-          <FolderField
-
-            label="Derivatives folder (intermediate files)"
-
-            value={state.derivatives_dir}
-
-            onChange={value => {
-            outputSettingsDirtyRef.current = true;
-            setState(current => ({
-              ...current,
-              derivatives_dir: value,
-            }));
-          }}
-
-            onBrowse={() => browseOutput("derivatives_dir")}
-
-          />
-
-          
-
-          <FolderField
-
-            label="Final BIDS output folder"
-
-            value={state.bids_output_dir}
-
-            onChange={value => {
-            outputSettingsDirtyRef.current = true;
-            setState(current => ({
-              ...current,
-              bids_output_dir: value,
-            }));
-          }}
-
-            onBrowse={() => browseOutput("bids_output_dir")}
-
-          />
-
-          
-
-        </div>
-
-        <div className={styles.sectionFooter}>
-
-          <button className={styles.secondary} onClick={saveSettings}>
-
-            <Save size={15} />
-
-            Save Folder Settings
-
-          </button>
-
-          <button
-
-            className={styles.primary}
-
-            disabled={!state.derivatives_dir || !state.bids_output_dir}
-
-            onClick={() => setOpenSection(3)}
+            onClick={async () => { try { if (await persistOutputSettings(state)) setOpenSection(3); } catch (error) { alert(String(error)); } }}
 
           >
 
@@ -1656,9 +1650,9 @@ function WorkflowStepper({ current, completed = {} }) {
 
   const steps = [
 
-    [1, "Select Data"],
+    [1, "Set Output Folders"],
 
-    [2, "Set Output Folders"],
+    [2, "Select Data"],
 
     [3, "Process"],
 
