@@ -17,9 +17,38 @@ def digest(path):
     return h.hexdigest()
 
 
-def signature(path, plan):
-    return hashlib.sha256(json.dumps({"version": VERSION, "source": digest(path),
+def signature_from_digest(source_hash, plan):
+    return hashlib.sha256(json.dumps({"version": VERSION, "source": source_hash,
                                      "plan": plan}, sort_keys=True).encode()).hexdigest()
+
+
+def signature(path, plan):
+    return signature_from_digest(digest(path), plan)
+
+
+def verified_output(output, key):
+    """An output is reusable only when its manifest and exact bytes agree."""
+    output = Path(output)
+    manifest = output.with_suffix(".preprocessing.json")
+    try:
+        if not output.is_file() or not manifest.is_file():
+            return False
+        saved = json.loads(manifest.read_text(encoding="utf-8"))
+        return (isinstance(saved, dict) and saved.get("signature") == key
+                and output.stat().st_size > 0
+                and saved.get("output_sha256") == digest(output))
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def canonical_plan(reader, plan):
+    """Normalize execution settings, excluding disabled controls."""
+    result = enforce_operations(reader, plan)
+    indices, rates, target, notch, start, end = normalize_plan(reader, result)
+    result.update(channels=indices, target=target, notch=notch)
+    if result.get("crop"):
+        result.update(start=start, end=end)
+    return result
 
 
 def coreg_table(path):
@@ -161,11 +190,9 @@ def generate(source, output, plan):
     output.parent.mkdir(parents=True, exist_ok=True)
     key = signature(source, plan)
     manifest = output.with_suffix(".preprocessing.json")
-    if output.exists() and manifest.exists():
-        old = json.loads(manifest.read_text())
-        if old.get("signature") == key and old.get("output_sha256") == digest(output):
-            print("Skipped: verified identical preprocessed recording.", flush=True)
-            return
+    if verified_output(output, key):
+        print("Skipped: verified identical preprocessed recording.", flush=True)
+        return
     if output.exists() or manifest.exists():
         raise ValueError("Existing preprocessing output is incomplete or differs; choose a new output.")
     # EDF+D has discontinuous timing that this continuous reader cannot preserve.
