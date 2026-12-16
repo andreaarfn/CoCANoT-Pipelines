@@ -2156,6 +2156,12 @@ class CoCANoTAPI:
         operation = str(payload.get("operation", "")).strip().lower()
         records = payload.get("records", [])
 
+        if operation == "scrub" and any(
+            row.get("include") and (row.get("preparation") or {}).get("trim")
+            for row in records
+        ):
+            raise ValueError("Temporal trim plans require derived-recording generation before scrubbing.")
+
         self.ephys_save_settings(
             {
                 "input_dirs": list(self.ephys_sources),
