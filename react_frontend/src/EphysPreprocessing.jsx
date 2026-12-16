@@ -88,7 +88,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
     if (e.includes("channels") && !p.channels?.length) return {record:r.file_name,issue:"Select channels"};
     if (e.includes("downsample") && (!p.target||prep.kind!=="resting")) return {record:r.file_name,issue:"Confirm resting-state and target rate"};
     if (e.includes("notch") && !p.notch) return {record:r.file_name,issue:"Enter notch frequency"};
-    if (prep.trim && (!Number.isInteger(Number(prep.start))||!Number.isInteger(Number(prep.end))||Number(prep.end)<=Number(prep.start))) return {record:r.file_name,issue:"Check crop times"};
+    if (prep.trim && (!Number.isInteger(Number(prep.start))||!Number.isInteger(Number(prep.end))||Number(prep.end)<=Number(prep.start))) return {record:r.file_name,issue:"Enter whole seconds for crop start and end, with end after start."};
     return null;
   }).filter(Boolean);
   const anyOperation=included.some(r=>(plans[r.edf_path]?.enabled||[]).some(id=>id!=="rate")||preparation[r.edf_path]?.trim);
@@ -141,7 +141,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
             {has("notch")&&<label className={styles.recordingField}>Notch frequency (Hz)<input type="number" disabled={busy} min="2" placeholder="Off" value={plan.notch??""} onChange={e=>update({notch:e.target.value===""?null:Number(e.target.value)})}/></label>}
           </div>
           {has("downsample")&&sourcePlan.kind!=="resting"&&<div className={`${styles.recordingNotice} ${styles.recordingNoticeWarning}`}><AlertTriangle size={16}/> Downsampling requires a confirmed resting-state recording in Step 1.</div>}
-          {sourcePlan.trim&&<div className={styles.recordingNotice}>Crop: {sourcePlan.start}–{sourcePlan.end} s (whole-second boundaries required).</div>}
+          {sourcePlan.trim&&<div className={styles.recordingNotice}>Crop: {sourcePlan.start}–{sourcePlan.end} s</div>}
         </div>}
         <div className={styles.recordingSubsection}><h3>Processing summary</h3>{has("downsample")&&<div className={styles.recordingNotice}>Anti-aliasing filter applied before downsampling.</div>}<div className={styles.recordingSummary}><div><span>Channels retained</span><strong>{chosen.length} / {channels.length}</strong></div><div><span>Sampling frequency</span><strong>{has("downsample")?(plan.target?plan.target+" Hz":"Select frequency"):"Original"}</strong></div><div><span>Notch filter</span><strong>{has("notch")&&plan.notch?plan.notch+" Hz":"Off"}</strong></div><div><span>Crop</span><strong>{sourcePlan.trim?sourcePlan.start+" – "+sourcePlan.end+" s":"Full recording"}</strong></div></div></div>
       </>}
