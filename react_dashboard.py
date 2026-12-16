@@ -2249,7 +2249,7 @@ class CoCANoTAPI:
         if operation == "scrub" and mode != "local" and any(
             row.get("include") and (row.get("preparation") or {}).get("trim") for row in records
         ):
-            raise ValueError("Select Preprocess on CoCANoT to apply a crop, or clear the crop.")
+            raise ValueError("Select Configure preprocessing to apply a crop, or clear the crop.")
 
         self.ephys_save_settings(
             {
@@ -2264,7 +2264,7 @@ class CoCANoTAPI:
 
         if operation == "preprocess":
             if mode != "local":
-                raise ValueError("Select Preprocess on CoCANoT.")
+                raise ValueError("Select Configure preprocessing.")
             return self._ephys_start_preprocessing(
                 self._ephys_preprocessing_job(records, config.electrophysiology.derivatives_dir),
                 config.electrophysiology.derivatives_dir,
