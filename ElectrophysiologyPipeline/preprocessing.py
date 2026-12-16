@@ -284,4 +284,12 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     job = json.loads(Path(sys.argv[1]).read_text())
     for row in job:
+        current = signature(row["source"], row["plan"])
+        if current != row.get("signature", current):
+            raise ValueError("Source changed after preprocessing was configured.")
+        if verified_output(row["output"], current) or (
+            row.get("legacy_signature") and verified_output(row["output"], row["legacy_signature"])
+        ):
+            print("Skipped: verified identical preprocessed recording.", flush=True)
+            continue
         generate(row["source"], row["output"], row["plan"])
