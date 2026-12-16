@@ -2906,3 +2906,8 @@
 .recordingMessage { margin: 0; font-size: 12px; line-height: 1.5; color: #526b83; }
 .recordingPreparation .recordingTrimToggle { margin: 0; }
 .recordingTrimToggle input { accent-color: #367eae; }
+
+.recordingSelectionGroup { display: grid; gap: 8px; min-width: 0; }
+.recordingTrimPanel { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid #d8e4ee; border-radius: 9px; background: #f8fbfd; }
+.recordingRetainedDuration { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-top: 1px solid #dce6ee; color: #526b83; font-size: 12px; }
+.recordingRetainedDuration strong { color: #2e4359; font-variant-numeric: tabular-nums; }
