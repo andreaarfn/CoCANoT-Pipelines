@@ -394,6 +394,7 @@ function MetadataDocumentPatientReview({
 
 
   async function loadDocuments() {
+    if (!String(patientId ?? "").trim() || !String(recordId ?? "").trim() || !["Clinical", "Surgical"].includes(tableName)) return;
 
     try {
 
