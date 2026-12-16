@@ -1039,6 +1039,7 @@ class CoCANoTAPI:
             "project": project_copy,
             "selected": session.get("selected"),
             "step": session.get("step", 1),
+            "workflowVersion": session.get("workflowVersion", 1),
             "patientId": session.get("patientId", ""),
             "linkedTable": session.get("linkedTable", ""),
             "linkedRecordId": session.get("linkedRecordId", ""),
@@ -1565,7 +1566,7 @@ class CoCANoTAPI:
             )
         video_id = str(metadata.get("Video ID") or "").strip()
         if not video_id:
-            raise ValueError("Enter a Video ID in Step 4 before exporting.")
+            raise ValueError("Enter a Video ID in Step 5 before exporting.")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", video_id):
             raise ValueError(
                 "Video ID may contain only letters, numbers, hyphens, and underscores."
@@ -2164,12 +2165,12 @@ class CoCANoTAPI:
 
             if not staged.is_dir():
                 raise ValueError(
-                    "No staged raw EDFs were found. Run Step 1 first."
+                    "No staged raw EDFs were found. Run Step 3 first."
                 )
 
             if not scrubbed.is_dir():
                 raise ValueError(
-                    "No scrubbed EDFs were found. Run Step 1 first."
+                    "No scrubbed EDFs were found. Run Step 3 first."
                 )
 
             pairs = self.ephys_review_get_pairs()
@@ -4103,9 +4104,24 @@ class CoCANoTAPI:
 
     @_imaging_serialized(idle=True)
     def imaging_get_storage_estimate(self):
+        # Estimation only reads source headers. Snapshot under the command
+        # lock, then release it before the potentially long inventory.
+        if not self._imaging_command_lock.acquire(blocking=False):
+            return {"ok": False, "request_conflict": True, "message": "Storage estimate deferred."}
         try:
-            return {"ok": True, "estimate": estimate_selection_storage(
-                list(self.dicom_input_paths), list(self.nifti_input_paths))}
+            if self._imaging_starting or self.imaging_process is not None:
+                return {"ok": False, "request_conflict": True,
+                        "message": "Storage estimate deferred during processing."}
+            dicom = list(self.dicom_input_paths)
+            nifti = list(self.nifti_input_paths)
+        finally:
+            self._imaging_command_lock.release()
+        try:
+            estimate = estimate_selection_storage(dicom, nifti)
+            if dicom != list(self.dicom_input_paths) or nifti != list(self.nifti_input_paths):
+                return {"ok": False, "request_conflict": True,
+                        "message": "Storage selection changed."}
+            return {"ok": True, "estimate": estimate}
         except Exception:
             # An unreadable or unsupported header must never produce a
             # misleading partial total or block the existing input workflow.
@@ -4302,7 +4318,7 @@ class CoCANoTAPI:
         nifti = _unique_paths(str(value) for value in payload.get(
             "nifti_input_dirs", self.nifti_input_paths) if value)
         if not dicom and not nifti:
-            message = "Add at least one DICOM or NIfTI file/folder in Step 1 before continuing."
+            message = "Add at least one DICOM or NIfTI file/folder in Step 2 before continuing."
             return {**self.imaging_get_status(), "ok": False,
                     "request_conflict": True, "message": message, "problems": [message]}
         validate_selection(dicom, nifti)
@@ -7517,12 +7533,12 @@ class CoCANoTAPI:
                 accepted_warning = (
                     f"{missing_outputs} image(s) were accepted in Step 4, but their accepted "
                     "NIfTI files could not be found in the configured derivatives folder. "
-                    "Check your Step 2 folder and the imaging processing log."
+                    "Check your Step 1 folder and the imaging processing log."
                 )
             elif not review_statuses:
                 accepted_warning = (
                     "No Step 4 review items were found in the configured derivatives folder. "
-                    "Check that Step 2 still points to the folder used for this run."
+                    "Check that Step 1 still points to the folder used for this run."
                 )
             else:
                 accepted_warning = (
@@ -8980,7 +8996,7 @@ class CoCANoTAPI:
         nifti = _unique_paths(str(value) for value in payload.get(
             "nifti_input_dirs", self.nifti_input_paths) if value)
         if not dicom and not nifti:
-            message = "Add at least one DICOM or NIfTI file/folder in Step 1 before continuing."
+            message = "Add at least one DICOM or NIfTI file/folder in Step 2 before continuing."
             return {**self.imaging_get_status(), "ok": False,
                     "request_conflict": True, "message": message, "problems": [message]}
         validate_selection(dicom, nifti)
@@ -17054,6 +17070,11 @@ class CoCANoTAPI:
                 import os
                 import signal
                 import time
+                import psutil
+                try:
+                    tracked = psutil.Process(process.pid).children(recursive=True)
+                except psutil.NoSuchProcess:
+                    tracked = []
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
@@ -17065,6 +17086,12 @@ class CoCANoTAPI:
                         os.killpg(process.pid, 0)
                     except ProcessLookupError:
                         break
+                    except PermissionError:
+                        # macOS can deny the group probe after the worker exits.
+                        # Confirm the worker and tracked descendants separately.
+                        if process.poll() is not None and all(not child.is_running() or child.status()==psutil.STATUS_ZOMBIE for child in tracked):
+                            break
+                        raise RuntimeError("Could not confirm process group termination. Do not restart processing yet.")
                     time.sleep(0.1)
                 else:
                     try:
@@ -17072,6 +17099,9 @@ class CoCANoTAPI:
                     except ProcessLookupError:
                         pass
                 process.wait(timeout=5)
+                _, alive = psutil.wait_procs(tracked, timeout=5)
+                if any(child.is_running() and child.status()!=psutil.STATUS_ZOMBIE for child in alive):
+                    raise RuntimeError("Some processing descendants did not stop. Do not restart processing yet.")
             else:
                 import psutil
                 try:
