@@ -680,8 +680,17 @@ export default function ElectrophysiologyDashboard({
         records: records.map(record => {
           const preparation = recordingPlans[record.edf_path] || {};
           const p = preprocessingPlans[record.edf_path] || {};
-          const preprocessing = { channels:p.channels, target:p.target??null, notch:p.notch??null, kind:preparation.kind||"unspecified" };
-          if (preparation.trim) { preprocessing.start=Number(preparation.start); preprocessing.end=Number(preparation.end); }
+          const enabled = p.enabled || [];
+          const has = id => enabled.includes(id);
+          const preprocessing = {
+            enabled, channels:has("channels")?p.channels:undefined,
+            target:has("downsample")?p.target??null:null,
+            notch:has("notch")?p.notch??null:null,
+            kind:preparation.kind||"unspecified",
+          };
+          if (has("coreg")) preprocessing.coregistration = {channel:p.mapping?.channel, mapping:p.mapping, rows:(p.table?.rows||[]).map(row=>Object.fromEntries(Object.entries(p.mapping||{}).filter(([,column])=>column).map(([field,column])=>[field,row[column]])))};
+          if (has("quality")) preprocessing.quality=p.quality;
+          if (preparation.trim) { preprocessing.crop=true; preprocessing.start=Number(preparation.start); preprocessing.end=Number(preparation.end); }
           return { ...record, preparation, preprocessing };
         }),
 
