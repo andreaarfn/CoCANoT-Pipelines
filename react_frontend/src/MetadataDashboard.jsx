@@ -3334,7 +3334,7 @@ export default function MetadataDashboard({
 
 
 
-                      setDocumentManager({ tableName, record: rows[0] });
+                      setDocumentManager({ patientId: loadedPatientId, tableName, record: rows[0] });
 
 
 
@@ -3466,7 +3466,7 @@ export default function MetadataDashboard({
 
 
 
-          patientId={loadedPatientId}
+          patientId={documentManager.patientId}
 
 
 
@@ -3486,7 +3486,9 @@ export default function MetadataDashboard({
 
 
 
-            await loadPatient(loadedPatientId);
+            if (requestedPatientRef.current === documentManager.patientId) {
+              await loadPatient(documentManager.patientId);
+            }
 
 
 

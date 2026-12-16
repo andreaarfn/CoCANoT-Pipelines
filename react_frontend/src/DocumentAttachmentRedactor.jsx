@@ -181,7 +181,7 @@ export default function DocumentAttachmentRedactor({
 
   useEffect(() => {
 
-    if (!initialEditDocumentId) return;
+    if (!initialEditDocumentId || !String(patientId ?? "").trim() || !String(recordId ?? "").trim() || !["Clinical", "Surgical"].includes(tableName)) return;
 
     editDocument({ document_id: initialEditDocumentId });
 
@@ -190,6 +190,7 @@ export default function DocumentAttachmentRedactor({
 
 
   async function loadDocuments() {
+    if (!String(patientId ?? "").trim() || !String(recordId ?? "").trim() || !["Clinical", "Surgical"].includes(tableName)) return;
     try {
       const bridge = api();
       if (!bridge?.metadata_document_list) {
