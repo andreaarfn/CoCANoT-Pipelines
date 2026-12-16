@@ -3,7 +3,7 @@ import { AlertTriangle, Upload, Activity } from "lucide-react";
 import styles from "./ElectrophysiologyDashboard.module.css";
 
 const api = () => window.pywebview?.api;
-const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["rate","Select target sampling frequency"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"],["stim","Stimulation artifact removal"],["ecg","ECG artifact removal"]];
+const operations = [["coreg","Import coregistration spreadsheet"],["anatomy","Anatomical channel mapping"],["quality","Check channel quality"],["channels","Select channels"],["rate","Select target sampling frequency"],["notch","Line noise filtering"],["downsample","Resting-state downsampling"]];
 const fields = ["channel","region","x","y","z","space"];
 const key = x => String(x ?? "").trim().toLowerCase();
 export default function EphysPreprocessing({ mode, onMode, records, plans, onPlans, preparation, busy, stage, onRun, ready }) {
@@ -103,7 +103,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
         <div className={styles.recordingSubsection}>
           <h3>Select preprocessing operations</h3>
           <div className={styles.preprocessingChecklist}>
-            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||["stim","ecg"].includes(id)||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{["stim","ecg"].includes(id)?<small>Not implemented</small>:id==="downsample"&&sourcePlan.kind!=="resting"?<small>Set resting-state in Step 1</small>:id==="downsample"&&!has("rate")?<small>Select target frequency</small>:id==="anatomy"&&!has("coreg")?<small>Requires coregistration</small>:null}</label>)}
+            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{id==="downsample"&&sourcePlan.kind!=="resting"?<small>Set resting-state in Step 1</small>:id==="downsample"&&!has("rate")?<small>Select target frequency</small>:id==="anatomy"&&!has("coreg")?<small>Requires coregistration</small>:null}</label>)}
           </div>
         </div>
         {has("coreg") && <div className={styles.recordingSubsection}>
