@@ -93,9 +93,8 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
   return <section className={`${styles.card} ${styles.recordingPreparation}`}>
     <h2 className={styles.recordingHeading}><Activity size={19}/> Optional preprocessing</h2>
     <div className={styles.ephysPreviewModeControls} role="group" aria-label="Preprocessing option">
-      {[["skip","Skip preprocessing"],["import","Import preprocessed recordings"],["local","Preprocess on CoCANoT"]].map(([v,label])=><button key={v} type="button" disabled={busy} aria-pressed={mode===v} className={mode===v?styles.ephysPreviewModeActive:""} onClick={()=>onMode(v)}>{label}</button>)}
+      {[["skip","Skip preprocessing"],["local","Preprocess on CoCANoT"]].map(([v,label])=><button key={v} type="button" disabled={busy} aria-pressed={mode===v} className={mode===v?styles.ephysPreviewModeActive:""} onClick={()=>onMode(v)}>{label}</button>)}
     </div>
-    {mode==="import" && <div className={styles.recordingNotice}>Select externally preprocessed EDFs in Step 1. Step 3A will scrub those files without additional signal processing.</div>}
     {mode==="local" && <>
       <label className={styles.recordingField}>Recording<select disabled={busy||loading} value={path||""} onChange={e=>setSelected(e.target.value)}>{included.map(r=><option key={r.edf_path} value={r.edf_path}>{r.file_name}</option>)}</select></label>
       {loading&&<div className={styles.recordingNotice} role="status">Reading recording data…</div>}
@@ -104,7 +103,7 @@ export default function EphysPreprocessing({ mode, onMode, records, plans, onPla
         <div className={styles.recordingSubsection}>
           <h3>Select preprocessing operations</h3>
           <div className={styles.preprocessingChecklist}>
-            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||["stim","ecg"].includes(id)||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{["stim","ecg"].includes(id)&&<small>Not available</small>}</label>)}
+            {operations.map(([id,label])=><label key={id} className={styles.preprocessingOption}><input type="checkbox" checked={has(id)} disabled={busy||["stim","ecg"].includes(id)||(id==="anatomy"&&!has("coreg"))||(id==="downsample"&&(!has("rate")||sourcePlan.kind!=="resting"))} onChange={()=>toggleOperation(id)}/> <span>{label}</span>{["stim","ecg"].includes(id)?<small>Not implemented</small>:id==="downsample"&&sourcePlan.kind!=="resting"?<small>Set resting-state in Step 1</small>:id==="downsample"&&!has("rate")?<small>Select target frequency</small>:id==="anatomy"&&!has("coreg")?<small>Requires coregistration</small>:null}</label>)}
           </div>
         </div>
         {has("coreg") && <div className={styles.recordingSubsection}>
