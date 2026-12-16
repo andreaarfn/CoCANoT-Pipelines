@@ -2026,6 +2026,60 @@ class CoCANoTAPI:
         return preview_recording(self._ephys_selected_preview_path(record_path),
                                  channel_index, start_seconds, window_seconds)
 
+    def ephys_coreg_import(self) -> dict[str, Any]:
+        from ElectrophysiologyPipeline.preprocessing import coreg_table
+        if self._window is None:
+            return {}
+        selected = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, allow_multiple=False,
+            file_types=("Coregistration tables (*.xlsx;*.xlsm;*.csv)",),
+        )
+        if not selected:
+            return {}
+        return coreg_table(selected if isinstance(selected, str) else selected[0])
+
+    def ephys_screen_channels(self, record_path: str) -> list[dict[str, Any]]:
+        from ElectrophysiologyPipeline.preprocessing import screen
+        return screen(self._ephys_selected_preview_path(record_path))
+
+    def _ephys_preprocessing_job(self, records, derivatives_dir):
+        import pyedflib
+        from ElectrophysiologyPipeline.preprocessing import normalize_plan
+        rows = []
+        for row in self._included_imaging_records(records):
+            source = self._ephys_selected_preview_path(row["edf_path"])
+            plan = row.get("preprocessing") or {}
+            with pyedflib.EdfReader(str(source)) as reader:
+                normalize_plan(reader, plan)
+            # Path key separates configurations. Worker verifies content hashes.
+            stat = source.stat()
+            key = hashlib.sha256(json.dumps([str(source), stat.st_size, stat.st_mtime_ns, plan],
+                                             sort_keys=True).encode()).hexdigest()
+            output = Path(derivatives_dir) / "_preprocessed" / key / "recording.edf"
+            rows.append({"source": str(source), "output": str(output), "plan": plan})
+        if not rows:
+            raise ValueError("Include at least one recording.")
+        return rows
+
+    def _ephys_start_preprocessing(self, rows, derivatives_dir):
+        job = Path(derivatives_dir) / "_preprocessed" / "job.json"
+        job.parent.mkdir(parents=True, exist_ok=True)
+        job.write_text(json.dumps(rows, indent=2))
+        self.ephys_active_operation = "preprocess"
+        self.ephys_status = "Preprocessing EDF recordings"
+        self.ephys_stage_state["preprocess"] = "running"
+        def finish(code):
+            self.ephys_stage_state["preprocess"] = "complete" if code == 0 else "failed"
+            self.ephys_active_operation = ""
+            self.ephys_status = "Preprocessing complete" if code == 0 else "Preprocessing failed"
+        try:
+            self._start_process(command=[sys.executable, "-u", str(EPHYS_DIR / "preprocessing.py"), str(job)],
+                                workflow="ephys", description="EDF preprocessing", on_complete=finish)
+        except Exception:
+            finish(1)
+            raise
+        return {"ok": True, "status": self.ephys_status}
+
     def ephys_choose_files(self) -> dict[str, Any]:
         if self._window is None:
             return self.ephys_get_state()
@@ -2156,11 +2210,13 @@ class CoCANoTAPI:
         operation = str(payload.get("operation", "")).strip().lower()
         records = payload.get("records", [])
 
-        if operation == "scrub" and any(
-            row.get("include") and (row.get("preparation") or {}).get("trim")
-            for row in records
+        mode = payload.get("preprocessing_mode", "skip")
+        if mode not in {"skip", "import", "local"}:
+            raise ValueError("Invalid preprocessing option.")
+        if operation == "scrub" and mode != "local" and any(
+            row.get("include") and (row.get("preparation") or {}).get("trim") for row in records
         ):
-            raise ValueError("Temporal trim plans require derived-recording generation before scrubbing.")
+            raise ValueError("Select Preprocess on CoCANoT to apply a crop, or clear the crop.")
 
         self.ephys_save_settings(
             {
@@ -2173,7 +2229,28 @@ class CoCANoTAPI:
         config = load_pipeline_config()
         overwrite = bool(payload.get("overwrite", False))
 
+        if operation == "preprocess":
+            if mode != "local":
+                raise ValueError("Select Preprocess on CoCANoT.")
+            return self._ephys_start_preprocessing(
+                self._ephys_preprocessing_job(records, config.electrophysiology.derivatives_dir),
+                config.electrophysiology.derivatives_dir,
+            )
         if operation == "scrub":
+            if mode == "local":
+                from ElectrophysiologyPipeline.preprocessing import signature, digest
+                jobs = self._ephys_preprocessing_job(records, config.electrophysiology.derivatives_dir)
+                verified = []
+                for job in jobs:
+                    output = Path(job["output"])
+                    manifest = output.with_suffix(".preprocessing.json")
+                    if not output.is_file() or not manifest.is_file():
+                        raise ValueError("Run preprocessing with the current settings before Step 3A.")
+                    saved = json.loads(manifest.read_text())
+                    if saved.get("signature") != signature(job["source"], job["plan"]) or saved.get("output_sha256") != digest(output):
+                        raise ValueError("Preprocessing output no longer matches the source and settings.")
+                    verified.append({"include": True, "edf_path": str(output)})
+                records = verified
             return self._ephys_scrub(
                 records=records,
                 derivatives_dir=config.electrophysiology.derivatives_dir,
@@ -4002,6 +4079,8 @@ class CoCANoTAPI:
         with self._imaging_command_lock:
             operation = self.ephys_active_operation
             self._stop_process("ephys")
+            if operation == "preprocess":
+                self.ephys_stage_state["preprocess"] = "stopped"
             if operation in {"scrub", "bids"}:
                 self.ephys_stage_state["scrub" if operation == "scrub" else "metadata_bids"] = "stopped"
             self.ephys_active_operation = ""
