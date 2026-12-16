@@ -73,6 +73,23 @@ const api = () => window.pywebview?.api ?? null;
 
 
 
+
+const recordIdFields = {
+  Clinical: "Clinical Assessment ID", Surgical: "Surgery ID", Imaging: "Image ID",
+  Electrophysiology: "Recording ID", Video: "Video ID",
+};
+function orderReviewFields(table, entries, getName) {
+  const primary = [...new Set(["CoCANoT Patient ID", "Clinical Assessment ID", recordIdFields[table]])];
+  const linked = Object.values(recordIdFields).filter(name => !primary.includes(name)).sort();
+  const rank = name => primary.includes(name) ? primary.indexOf(name) : linked.includes(name) ? 100 + linked.indexOf(name) : 50;
+  // Stable sort retains dictionary order for descriptive and legacy metadata.
+  return [...entries].sort((a,b) => rank(getName(a)) - rank(getName(b)));
+}
+function compareAssociatedRecords(a, b) {
+  return String(a.table_name || "").localeCompare(String(b.table_name || "")) ||
+    String(a.requested_id || a.record_id || "").localeCompare(String(b.requested_id || b.record_id || ""), undefined, {numeric:true});
+}
+
 export default function PatientDataReview({
   patientId,
   tableName,
@@ -170,7 +187,7 @@ function AssociatedData({ patientId, tableName, recordId, onOpenAssociated }) {
           <p className={styles.associatedDataEmpty}>No associated data has been linked to this record.</p>
         ) : (
           <div className={styles.associatedDataRows}>
-            {associations.map((item, index) => (
+            {[...associations].sort(compareAssociatedRecords).map((item, index) => (
               <div className={styles.associatedDataRow}
                 key={`${item.table_name}-${item.record_id || item.requested_id}-${index}`}>
                 <div className={styles.associatedDataDescription}>
@@ -251,7 +268,7 @@ function VideoPatientReview({ patientId, record, onBack, onEdit }) {
     return fieldOrder(first) - fieldOrder(second);
   });
   const knownNames = new Set(orderedRules.map(rule => rule.field_name));
-  const orderedFields = [
+  const orderedFields = orderReviewFields("Video", [
     ...orderedRules
       .filter(rule => metadataHasSavedValue(metadata[rule.field_name]))
       .map(rule => ({
@@ -262,7 +279,7 @@ function VideoPatientReview({ patientId, record, onBack, onEdit }) {
     ...Object.entries(metadata)
       .filter(([name, value]) => !knownNames.has(name) && metadataHasSavedValue(value))
       .map(([name, value]) => ({ name, label: name, value })),
-  ];
+  ], field => field.name);
   const fileName = record?.file_name || "Exported video";
 
   const formatValue = value => Array.isArray(value)
@@ -4423,13 +4440,13 @@ function MetadataSummary({ record, onEdit, tableName }) {
     return a - b;
   });
   const knownNames = new Set(orderedRules.map(rule => rule.field_name));
-  const fields = [
+  const fields = orderReviewFields(tableName, [
     ...orderedRules
       .filter(rule => metadataHasSavedValue(metadata[rule.field_name]))
       .map(rule => [rule.field_name, metadata[rule.field_name]]),
     // Keep saved legacy fields that no longer exist in the active dictionary visible.
     ...savedEntries.filter(([name]) => !knownNames.has(name)),
-  ];
+  ], ([name]) => name);
   const formatValue = (value) => {
     if (Array.isArray(value)) return value.filter(metadataHasSavedValue)
       .map(item => item && typeof item === "object" ? JSON.stringify(item) : String(item)).join(", ");

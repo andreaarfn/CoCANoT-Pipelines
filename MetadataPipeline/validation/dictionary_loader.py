@@ -271,3 +271,42 @@ def load_dictionary(
         }
     finally:
         workbook.close()
+
+
+RECORD_ID_FIELDS = {
+    "Clinical": "Clinical Assessment ID",
+    "Surgical": "Surgery ID",
+    "Imaging": "Image ID",
+    "Electrophysiology": "Recording ID",
+    "Video": "Video ID",
+}
+
+
+def ordered_metadata_rules(table_name: str, rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project dictionary rules into the shared application/export field order.
+
+    Preserve original descriptive field order and rule definitions. Do not
+    mutate the loaded workbook rules used for dictionary/schema validation.
+    """
+    primary = list(dict.fromkeys([
+        "CoCANoT Patient ID", "Clinical Assessment ID",
+        RECORD_ID_FIELDS.get(table_name, ""),
+    ]))
+    linked = sorted(set(RECORD_ID_FIELDS.values()) - set(primary), key=str.casefold)
+
+    def key(rule):
+        name = str(rule.get("field_name") or "")
+        if name in primary:
+            return (0, primary.index(name), "")
+        if name in linked:
+            return (2, linked.index(name), "")
+        try:
+            position = float(rule.get("field_order"))
+        except (TypeError, ValueError):
+            position = float("inf")
+        return (1, position, name.casefold())
+
+    return [
+        {**rule, "field_order": index}
+        for index, rule in enumerate(sorted(rules, key=key), start=1)
+    ]
