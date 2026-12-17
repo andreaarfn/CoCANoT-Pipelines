@@ -1044,6 +1044,7 @@ class CoCANoTAPI:
             "patientId": session.get("patientId", ""),
             "linkedTable": session.get("linkedTable", ""),
             "linkedRecordId": session.get("linkedRecordId", ""),
+            "linkedRecords": session.get("linkedRecords"),
             "outputFolder": session.get("outputFolder", ""),
             "videoMetadata": rebound_session.get("videoMetadata", {}),
         }
@@ -1517,7 +1518,8 @@ class CoCANoTAPI:
     def video_export_project(self, project: dict[str, Any], patient_id: str = "",
                              linked_table: str = "", linked_record_id: str = "",
                              output_folder: str = "",
-                             metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+                             metadata: dict[str, Any] | None = None,
+                             linked_records: dict[str, str] | None = None) -> dict[str, Any]:
         """Render locally and register a patient-linked MP4 only after successful export."""
         if any(clip.get("ai_suggestions") for clip in project.get("clips", [])):
             raise ValueError("Review all AI face suggestions before exporting video.")
@@ -1531,20 +1533,37 @@ class CoCANoTAPI:
         patient_records = self.metadata_get_patient(site_id, patient_id)
         if not patient_records.get("clinical"):
             raise ValueError("A Clinical Assessment is required before exporting video.")
+        # Legacy callers may still pass a single table and ID. New callers
+        # send separate optional links using the three existing MR Video fields.
         linked_table = str(linked_table or "").strip()
         linked_record_id = str(linked_record_id or "").strip()
         allowed = {"Surgical": "surgical", "Imaging": "imaging",
                    "Electrophysiology": "electrophysiology"}
-        if linked_table or linked_record_id:
-            if linked_table not in allowed or not linked_record_id:
+        if linked_records is None:
+            if linked_table or linked_record_id:
+                if linked_table not in allowed or not linked_record_id:
+                    raise ValueError("Select a valid surgery, imaging study, or electrophysiology session.")
+                linked_records = {linked_table: linked_record_id}
+            else:
+                linked_records = {}
+        if not isinstance(linked_records, dict):
+            raise ValueError("Select valid associated records.")
+        selected_links = {}
+        for table, record_id_value in linked_records.items():
+            if table not in allowed or not isinstance(record_id_value, str):
                 raise ValueError("Select a valid surgery, imaging study, or electrophysiology session.")
-            patient_records = self.metadata_get_patient(site_id, patient_id)
-            matched = any(
-                str(item.get("record_id", "")) == linked_record_id
-                for item in patient_records.get(allowed[linked_table], [])
-            )
-            if not matched:
-                raise ValueError("Selected record does not belong to this patient or no longer exists.")
+            requested_id = record_id_value.strip()
+            if not requested_id:
+                continue
+            if not any(str(item.get("record_id", "")) == requested_id
+                       for item in patient_records.get(allowed[table], [])):
+                raise ValueError(f"Selected {table} record {requested_id} does not belong to this patient or no longer exists.")
+            selected_links[table] = requested_id
+        # Keep legacy database columns as a representative link; all associations
+        # are preserved independently in the saved metadata and JSON sidecar.
+        linked_table = next((table for table in ("Surgical", "Electrophysiology", "Imaging")
+                             if table in selected_links), "")
+        linked_record_id = selected_links.get(linked_table, "")
         # Validate the active MR Video dictionary before rendering.
         _dictionary, video_rules, video_validator = self._dictionary_context("Video")
         if not isinstance(metadata, dict):
@@ -1611,9 +1630,9 @@ class CoCANoTAPI:
             "CoCANoT Patient ID": patient_id,
             "Video ID": video_id,
             "Clinical Assessment ID": clinical_id,
-            "Surgery ID": linked_record_id if linked_table == "Surgical" else "",
-            "Recording ID": linked_record_id if linked_table == "Electrophysiology" else "",
-            "Image ID": linked_record_id if linked_table == "Imaging" else "",
+            "Surgery ID": selected_links.get("Surgical", ""),
+            "Recording ID": selected_links.get("Electrophysiology", ""),
+            "Image ID": selected_links.get("Imaging", ""),
         })
         validation = video_validator.validate_record("Video", metadata)
         failures = [
@@ -1655,6 +1674,7 @@ class CoCANoTAPI:
             return {**(result or {}), "path": str(filename),
                     "record_id": record_id, "patient_id": patient_id, "registered": True,
                     "linked_table": linked_table, "linked_record_id": linked_record_id,
+                    "linked_records": selected_links,
                     "metadata": metadata, "video_id": video_id,
                     "file_name": filename.name,
                     "metadata_path": str(metadata_filename),
