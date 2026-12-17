@@ -258,3 +258,6 @@
 .video-resource-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .video-resource-heading h3{margin:0}
 .video-resource-log pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px;padding:12px;border-radius:6px;background:#f6f9fc;color:#203854}
+
+.video-link-fields > div:first-child{display:grid;gap:4px;color:#3a526a;font-size:13px}
+.video-link-fields .video-link-summary{display:block;color:#65798c;font-size:12px;font-weight:400}

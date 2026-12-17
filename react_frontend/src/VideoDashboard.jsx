@@ -10,6 +10,20 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const seconds = value => Number(value || 0).toFixed(2);
 const initial = { schema_version: 1, clips: [] };
 const normalizePatientId = value => { const text = String(value ?? "").trim(); return /^[0-9]+$/.test(text) ? (text.replace(/^0+(?=\d)/, "") || "0").padStart(3, "0") : text; };
+const linkCategories = [
+  { table: "Surgical", key: "surgical", field: "Surgery ID", label: "Surgical record" },
+  { table: "Imaging", key: "imaging", field: "Image ID", label: "Imaging study" },
+  { table: "Electrophysiology", key: "electrophysiology", field: "Recording ID", label: "Electrophysiology session" },
+];
+function restoreLinkedRecords(session) {
+  const saved = session?.linkedRecords;
+  if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+    return Object.fromEntries(linkCategories.map(({table}) => [table, String(saved[table] || "")]));
+  }
+  const table = session?.linkedTable;
+  return linkCategories.some(category => category.table === table)
+    ? { [table]: String(session?.linkedRecordId || "") } : {};
+}
 
 export default function VideoDashboard({ initialSession = null, onCreateClinicalAssessment, onSessionChange }) {
   const [project, setProject] = useState(initialSession?.project || initial);
@@ -30,8 +44,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   const [patientsReady, setPatientsReady] = useState(false);
   const [patientId, setPatientId] = useState(initialSession?.patientId || "");
   const [patientRecords, setPatientRecords] = useState(null);
-  const [linkedTable, setLinkedTable] = useState(initialSession?.linkedTable || "");
-  const [linkedRecordId, setLinkedRecordId] = useState(initialSession?.linkedRecordId || "");
+  const [linkedRecords, setLinkedRecords] = useState(() => restoreLinkedRecords(initialSession));
   const [exportRecord, setExportRecord] = useState(null);
   const [outputFolder, setOutputFolder] = useState(initialSession?.outputFolder || "");
   const [videoRules, setVideoRules] = useState(null);
@@ -130,8 +143,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         const previousStep = Number(saved.step);
         setStep(!String(saved.outputFolder || "").trim() ? 1 : saved.workflowVersion === 2 ? ([1,2,3,4,5].includes(previousStep) ? previousStep : 1) : ([1,2,3,4].includes(previousStep) ? previousStep+1 : 1));
         setPatientId(saved.patientId || "");
-        setLinkedTable(saved.linkedTable || "");
-        setLinkedRecordId(saved.linkedRecordId || "");
+        setLinkedRecords(restoreLinkedRecords(saved));
         setOutputFolder(saved.outputFolder || "");
         setVideoMetadata(saved.videoMetadata && typeof saved.videoMetadata === "object"
           ? saved.videoMetadata : {});
@@ -152,7 +164,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   useEffect(() => {
     if (!sessionLoaded) return;
     const snapshot = {
-      project, selected, step, workflowVersion: 2, patientId, linkedTable, linkedRecordId,
+      project, selected, step, workflowVersion: 2, patientId, linkedRecords,
       outputFolder, videoMetadata,
     };
     latestSession.current = snapshot;
@@ -163,7 +175,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       });
     }, 300);
     return () => clearTimeout(timer);
-  }, [sessionLoaded, project, selected, step, patientId, linkedTable, linkedRecordId,
+  }, [sessionLoaded, project, selected, step, patientId, linkedRecords,
       outputFolder, videoMetadata, onSessionChange]);
 
   // Flush the last snapshot when navigating away, instead of dropping a
@@ -180,9 +192,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
   const linkedVideoMetadata = {
     ...videoMetadata,
     "CoCANoT Patient ID": existingPatientId,
-    "Surgery ID": linkedTable === "Surgical" ? linkedRecordId : "",
-    "Recording ID": linkedTable === "Electrophysiology" ? linkedRecordId : "",
-    "Image ID": linkedTable === "Imaging" ? linkedRecordId : "",
+    ...Object.fromEntries(linkCategories.map(({table, field}) => [field, linkedRecords[table] || ""])),
     "Clinical Assessment ID": patientRecords?.clinical?.[0]?.record_id || "",
   };
   const editableVideoRules = (videoRules || []).filter(rule =>
@@ -230,9 +240,12 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
     loadVideoRules();
     return () => { active = false; };
   }, [step]);
-  const linkedRecords = linkedTable && patientRecords
-    ? patientRecords[linkedTable === "Surgical" ? "surgical" : linkedTable === "Imaging" ? "imaging" : "electrophysiology"] || []
-    : [];
+  const selectedLinks = Object.fromEntries(linkCategories
+    .filter(({table}) => linkedRecords[table])
+    .map(({table}) => [table, linkedRecords[table]]));
+  const invalidLinks = linkCategories.filter(({table,key}) => linkedRecords[table] &&
+    !(patientRecords?.[key] || []).some(record => String(record.record_id) === linkedRecords[table]));
+  const linkCount = Object.keys(selectedLinks).length;
   const player = useRef(null);
   const frame = useRef(null);
   const clip = project.clips.find(c => c.id === selected) || project.clips[0];
@@ -603,7 +616,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       }
       onCreateClinicalAssessment(canonicalId, {
         project, selected, step: 5, workflowVersion: 2, patientId: canonicalId, outputFolder,
-        linkedTable: "", linkedRecordId: "", reviewed: false, videoMetadata
+        linkedRecords: {}, reviewed: false, videoMetadata
       });
     } catch (error) {
       setNotice("Could not create patient: " + String(error.message || error));
@@ -621,10 +634,10 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       const invalid = validateRecordAgainstRules(editableVideoRules, linkedVideoMetadata);
       setVideoFieldErrors(invalid);
       if (Object.keys(invalid).length) throw new Error("Complete the required Video metadata fields before exporting.");
-      if (linkedTable && (!linkedRecordId || !linkedRecords.some(r => String(r.record_id) === linkedRecordId))) {
-        throw new Error("Choose a valid record from the selected category.");
+      if (invalidLinks.length) {
+        throw new Error("Choose an existing record for every selected link, or clear the unavailable selection.");
       }
-      const result=await bridge().video_export_project(project, existingPatientId, linkedTable, linkedRecordId, outputFolder, linkedVideoMetadata);
+      const result=await bridge().video_export_project(project, existingPatientId, "", "", outputFolder, linkedVideoMetadata, selectedLinks);
       if (result?.error) throw new Error(result.error);
       if (result?.registered && result?.path) {setExportRecord(result);setNotice("");setReviewed(false);}
       else setNotice("Export cancelled.");
@@ -792,7 +805,7 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
       </div>
       
     </section>}
-    {step===5 && <section className="video-panel video-export"><div><div className="video-folder-field"><span>Output folder</span><strong style={{overflowWrap:"anywhere"}}>{outputFolder}</strong><button type="button" disabled={busy} onClick={()=>setStep(1)}>Change output folder</button></div><label className="video-patient-field">CoCANoT Patient ID <input type="text" list="video-patient-ids" placeholder="Enter CoCANoT Patient ID" value={patientId} onChange={e=>{setPatientId(e.target.value);setLinkedTable("");setLinkedRecordId("");setReviewed(false);setExportRecord(null);}} autoComplete="off" disabled={busy}/><datalist id="video-patient-ids">{patients.map(p=><option key={p.patient_id} value={p.patient_id}/>)}</datalist></label>
+    {step===5 && <section className="video-panel video-export"><div><div className="video-folder-field"><span>Output folder</span><strong style={{overflowWrap:"anywhere"}}>{outputFolder}</strong><button type="button" disabled={busy} onClick={()=>setStep(1)}>Change output folder</button></div><label className="video-patient-field">CoCANoT Patient ID <input type="text" list="video-patient-ids" placeholder="Enter CoCANoT Patient ID" value={patientId} onChange={e=>{setPatientId(e.target.value);setLinkedRecords({});setReviewed(false);setExportRecord(null);}} autoComplete="off" disabled={busy}/><datalist id="video-patient-ids">{patients.map(p=><option key={p.patient_id} value={p.patient_id}/>)}</datalist></label>
       {normalizedPatientId && patientsReady && <div className="video-patient-status">
         {existingPatientId
           ? <>Patient {existingPatientId}{patientRecords?.clinical?.length ? " — Clinical Assessment available" : " — Clinical Assessment required"}</>
@@ -800,22 +813,35 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
         {(!existingPatientId || (patientRecords && !patientRecords.clinical?.length)) &&
           <button type="button" onClick={createClinicalAssessment} disabled={busy || !onCreateClinicalAssessment}>Create Clinical Assessment</button>}
       </div>}
-      {existingPatientId && <div className="video-link-fields">
-        <label>Link video to
-          <select value={linkedTable} disabled={!patientRecords} onChange={e=>{setLinkedTable(e.target.value);setLinkedRecordId("");setReviewed(false);}}>
-            <option value="">Patient only (no specific session)</option>
-            <option value="Surgical">Surgical record</option>
-            <option value="Imaging">Imaging study</option>
-            <option value="Electrophysiology">Electrophysiology session</option>
-          </select>
-        </label>
-        {linkedTable && <label>Choose {linkedTable === "Surgical" ? "surgery" : linkedTable === "Imaging" ? "image" : "recording"}
-          <select value={linkedRecordId} onChange={e=>{setLinkedRecordId(e.target.value);setReviewed(false);}}>
-            <option value="">Choose an existing {linkedTable.toLowerCase()} record…</option>
-            {linkedRecords.map(r=><option key={r.record_id} value={String(r.record_id)}>{r.record_id}{r.metadata?.["Surgery ID"] ? " · "+r.metadata["Surgery ID"] : r.metadata?.["Image ID"] ? " · "+r.metadata["Image ID"] : r.metadata?.["Recording ID"] ? " · "+r.metadata["Recording ID"] : ""}</option>)}
-          </select>
-          {linkedRecords.length===0 && <small>No {linkedTable.toLowerCase()} records exist for this patient. Add one in Patient Data Review or choose patient only.</small>}
-        </label>}
+      {existingPatientId && <div className="video-link-fields" aria-label="Link video to associated records">
+        <div>
+          <strong>Link video to</strong>
+          <small className="video-link-summary">{linkCount ? `${linkCount} record${linkCount === 1 ? "" : "s"} selected` : "Patient only · no optional records selected"}</small>
+        </div>
+        {linkCategories.map(({table,key,label}) => {
+          const records = patientRecords?.[key] || [];
+          const selectedId = linkedRecords[table] || "";
+          const unavailable = selectedId && !records.some(record => String(record.record_id) === selectedId);
+          return <label key={table}>{label}
+            <select value={selectedId} disabled={busy || !patientRecords} onChange={event => {
+              const value = event.target.value;
+              setLinkedRecords(current => ({...current, [table]: value}));
+              setReviewed(false);
+              setExportRecord(null);
+            }}>
+              <option value="">Not linked</option>
+              {unavailable && <option value={selectedId}>{selectedId} (unavailable)</option>}
+              {records.map(record => {
+                const recordId = String(record.record_id);
+                const details = [...new Set(linkCategories.map(category => record.metadata?.[category.field])
+                  .filter(value => value && String(value) !== recordId).map(String))];
+                return <option key={recordId} value={recordId}>{[recordId, ...details].join(" · ")}</option>;
+              })}
+            </select>
+            {patientRecords && records.length === 0 && <small>No records of this type for this patient.</small>}
+            {patientRecords && unavailable && <small>Choose another record or select Not linked.</small>}
+          </label>;
+        })}
       </div>}
       <div className="video-metadata-fields">
         <h2>Video metadata</h2>
@@ -832,8 +858,8 @@ export default function VideoDashboard({ initialSession = null, onCreateClinical
                 setExportRecord(null);
               }}
             />}
-      </div><label className="video-checkbox"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/> I have reviewed the video and can confirm all PHI has been censored or removed.</label></div><button className="video-primary" onClick={exportVideo} disabled={busy || totalPending>0 || !clip || !reviewed || !outputFolder.trim() || !existingPatientId || !patientRecords?.clinical?.length || !videoRules || Boolean(linkedTable && !linkedRecordId)}>{busy?"Processing…":"Export to Patient Data Review"}</button></section>}
-    {step===5 && exportRecord && <div className="video-notice" role="status"><strong>Video linked to patient {exportRecord.patient_id}</strong><p>Video saved locally: {exportRecord.path}</p>{exportRecord.metadata_path && <p>Metadata JSON saved locally: {exportRecord.metadata_path}</p>}{exportRecord.linked_table && <p>Linked to {exportRecord.linked_table} record {exportRecord.linked_record_id}.</p>}</div>}
+      </div><label className="video-checkbox"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/> I have reviewed the video and can confirm all PHI has been censored or removed.</label></div><button className="video-primary" onClick={exportVideo} disabled={busy || totalPending>0 || !clip || !reviewed || !outputFolder.trim() || !existingPatientId || !patientRecords?.clinical?.length || !videoRules || invalidLinks.length > 0}>{busy?"Processing…":"Export to Patient Data Review"}</button></section>}
+    {step===5 && exportRecord && <div className="video-notice" role="status"><strong>Video linked to patient {exportRecord.patient_id}</strong><p>Video saved locally: {exportRecord.path}</p>{exportRecord.metadata_path && <p>Metadata JSON saved locally: {exportRecord.metadata_path}</p>}{Object.entries(exportRecord.linked_records || {}).map(([table, recordId]) => <p key={table}>Linked to {table} record {recordId}.</p>)}</div>}
     {step>1 && step<5 && <div className="video-stage-navigation"><button disabled={busy} onClick={()=>setStep(step-1)}>← Previous step</button><button className="video-primary" disabled={busy || !outputFolder.trim() || !project.clips.length} onClick={()=>{player.current?.pause();setMaskMode(false);setStep(step+1);}}>Continue →</button></div>}
     {notice && <div className="video-notice" role="status">{notice}</div>}
     <VideoResources resources={resources} />
